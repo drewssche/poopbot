@@ -9,10 +9,11 @@ from aiogram.methods import AnswerCallbackQuery
 from sqlalchemy import create_engine, select, delete
 from sqlalchemy.orm import sessionmaker
 
+from app.bot import yesterday
 from app.bot.handlers import callbacks_restore as handler
 from app.bot.handlers import callbacks_streak_admin as admin
 from app.db.base import Base
-from app.db.models import Chat, Session as DaySession, SessionMessage, SessionUserState, PoopEvent, User, UserStreak, RateLimit
+from app.db.models import Chat, Session as DaySession, SessionMessage, SessionUserState, PoopEvent, User, UserStreak, RateLimit, WeeklyReport
 from app.db.session import db_session
 from app.services import scheduler_service as scheduler
 from app.services.app_setting_service import RESTORE_CLAIM_ENABLED_KEY, set_bool_setting
@@ -129,6 +130,138 @@ def callbacks(factory, monkeypatch):
         bot=SimpleNamespace(edit_message_text=AsyncMock()),
     )
     return cb
+
+
+@pytest.fixture
+def monday(callbacks, monkeypatch):
+    now = datetime(2026, 10, 19, 10, tzinfo=timezone(timedelta(hours=3)))
+    for module in (handler, scheduler, yesterday):
+        monkeypatch.setattr(module, "now_in_tz", lambda _: now)
+    callbacks.bot = AsyncMock(id=98, token="test")
+    callbacks.id = "123456789"
+    callbacks.message.message_id = 11
+    callbacks.data = "q1:yesterday"
+    return callbacks
+
+
+def prompt(cb):
+    cb.data, cb.message.message_id = "q1:yesterday", 11
+    asyncio.run(handler.ask_yesterday(cb))
+    method = cb.bot.await_args.args[0]
+    assert method.__api_method__ == "sendMessage"
+    assert "chat_id" not in method.model_dump()
+    assert method.ephemeral_message_parameters == {"callback_query_id": cb.id}
+    assert "18 октября" in method.text
+    yes, no = method.reply_markup.inline_keyboard[0]
+    assert [yes.text, no.text] == ["💩 Точно какал", "🤔 Показалось"]
+    assert len(yes.callback_data.encode()) <= 64
+    cb.message.message_id = 0
+    cb.message.ephemeral_message_id = 67
+    return yes.callback_data, no.callback_data
+
+
+def choose(cb, action):
+    cb.data = action
+    asyncio.run(handler.answer_yesterday(cb))
+    return cb.answer.await_args.args[0]
+
+
+@pytest.mark.parametrize("chat_id", [-100, 1])
+def test_confirmation_restores_only_sunday_and_preserves_monday_questions(factory, monday, chat_id):
+    cb = monday
+    cb.message.chat.id = chat_id
+    cb.message.chat.type = "private" if chat_id > 0 else "supergroup"
+    day = TODAY + timedelta(days=1)
+    with factory.begin() as db:
+        sunday = add_day(db, TODAY, chat_id=chat_id)
+        current = add_day(db, day, chat_id=chat_id, count=1, status="active", message_id=11)
+        for sess, mid in [(sunday, 10), (current, 11)]:
+            db.add(WeeklyReport(
+                source_chat_id=chat_id, destination_chat_id=chat_id, delivery_key=f"q1:{mid}",
+                q1_session_id=sess.session_id, photo_message_id=mid, anchor_date=sess.session_date,
+                period_start=day, previous_period_start=day, period_end=day, delivered_revision=1,
+                q1_flow_text="Q2" if mid == 11 and chat_id > 0 else None,
+            ))
+    yes, _ = prompt(cb)
+    with factory() as db:
+        assert marks(db, chat_id) == [(day, 1)]
+    notice = choose(cb, yes)
+    assert "18.10" in notice and "2 дня" in notice
+    deletion = cb.bot.await_args.args[0]
+    assert deletion.__api_method__ == "deleteEphemeralMessage"
+    assert (deletion.chat_id, deletion.receiver_user_id, deletion.ephemeral_message_id) == (chat_id, 1, 67)
+    assert choose(cb, yes) == yesterday.EXPIRED
+    cb.data, cb.message.message_id = "q1:forgot", 10
+    asyncio.run(handler.forgotten_day_claim(cb))
+    assert "уже отметился" in cb.answer.await_args.args[0]
+    with factory() as db:
+        assert marks(db, chat_id) == [(TODAY, 1), (day, 1)]
+        assert marks(db, -200) == []
+        cards = db.scalars(select(WeeklyReport).order_by(WeeklyReport.id)).all()
+        assert all(card.revision > card.delivered_revision for card in cards)
+        if chat_id > 0:
+            assert cards[1].q1_flow_text == "Q2"
+    cb.bot.send_message.assert_not_awaited()
+    cb.bot.edit_message_text.assert_not_awaited()
+
+
+def test_confirmation_is_personal_single_use_and_expires_at_midnight(factory, monday, monkeypatch):
+    cb = monday
+    with factory.begin() as db:
+        for chat_id in [-100, -200]:
+            add_day(db, TODAY, chat_id=chat_id)
+            add_day(db, TODAY + timedelta(days=1), chat_id=chat_id, status="active", message_id=11)
+    yes, no = prompt(cb)
+    cb.from_user.id = 2
+    assert choose(cb, yes) == yesterday.EXPIRED
+    cb.from_user.id = 1
+    cb.message.chat.id = -200
+    assert choose(cb, yes) == yesterday.EXPIRED
+    cb.message.chat.id = -100
+    assert choose(cb, no.replace(":no:", ":yes:")) == yesterday.EXPIRED
+    assert "Показалось" in choose(cb, no)
+    assert choose(cb, yes) == yesterday.EXPIRED
+    old, _ = prompt(cb)
+    new, _ = prompt(cb)
+    assert choose(cb, old) == yesterday.EXPIRED
+    monkeypatch.setattr(handler, "now_in_tz", lambda _: datetime(2026, 10, 20))
+    assert choose(cb, new) == yesterday.EXPIRED
+    with factory() as db:
+        assert not db.scalar(select(PoopEvent.id))
+
+
+def test_closed_button_wins_while_prompt_is_open(factory, monday):
+    cb = monday
+    with factory.begin() as db:
+        add_day(db, TODAY)
+        add_day(db, TODAY + timedelta(days=1), status="active", message_id=11)
+    yes, _ = prompt(cb)
+    cb.data, cb.message.message_id = "q1:forgot", 10
+    asyncio.run(handler.forgotten_day_claim(cb))
+    cb.message.message_id = 0
+    assert choose(cb, yes) == yesterday.ALREADY_MARKED
+    cb.message.message_id = 11
+    cb.bot.reset_mock()
+    asyncio.run(handler.ask_yesterday(cb))
+    assert cb.answer.await_args.args[0] == yesterday.ALREADY_MARKED
+    cb.bot.assert_not_awaited()
+    with factory() as db:
+        assert marks(db) == [(TODAY, 1)]
+
+
+def test_manual_prompt_requires_current_question_and_closed_yesterday(factory, monday):
+    with factory.begin() as db:
+        add_day(db, TODAY + timedelta(days=1), status="active", message_id=11)
+    asyncio.run(handler.ask_yesterday(monday))
+    assert "нет закрытого опроса" in monday.answer.await_args.args[0]
+    with factory.begin() as db:
+        add_day(db, TODAY)
+    monday.message.message_id = 10
+    asyncio.run(handler.ask_yesterday(monday))
+    assert monday.answer.await_args.args[0] == yesterday.EXPIRED
+    monday.bot.assert_not_awaited()
+    with factory() as db:
+        assert marks(db) == []
 
 
 def test_forgotten_callback_works_with_toggle_off_and_expired_answer(factory, callbacks):

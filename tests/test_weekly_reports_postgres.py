@@ -46,6 +46,51 @@ def add_mark(db, sid):
     return row.id
 
 
+def test_parallel_yesterday_confirmations_add_one_mark_in_closed_week(pg, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime
+    from threading import Barrier
+
+    from app.bot import yesterday
+    from app.bot.handlers import callbacks_restore as handler
+    from app.db.models import SessionMessage, SessionUserState
+
+    _, factory, sid, _ = pg
+    with factory.begin() as db:
+        sunday = DaySession(chat_id=-11, session_date=DAY - timedelta(days=1), status="closed")
+        db.add(sunday)
+        db.flush()
+        db.add(SessionMessage(session_id=sid, kind="Q1", message_id=101))
+        previous_id = sunday.session_id
+    for module in (handler, yesterday):
+        monkeypatch.setattr(module, "now_in_tz", lambda _: datetime(2026, 10, 12, 12))
+    monkeypatch.setattr(handler, "init_db", lambda _: None)
+    monkeypatch.setattr(handler, "_session_factory", factory)
+    monkeypatch.setattr(handler, "load_settings", lambda: SimpleNamespace(database_url="unused"))
+    bot = AsyncMock(token="test")
+    user = SimpleNamespace(id=11, username=None, first_name="Test", last_name=None)
+    msg = SimpleNamespace(chat=SimpleNamespace(id=-11), message_id=101)
+    cb = SimpleNamespace(id="123", message=msg, from_user=user, bot=bot, answer=AsyncMock())
+    asyncio.run(handler.ask_yesterday(cb))
+    yes = bot.await_args.args[0].reply_markup.inline_keyboard[0][0].callback_data
+    msg.message_id = 0
+    barrier = Barrier(3)
+
+    def confirm():
+        click = SimpleNamespace(data=yes, message=msg, from_user=user, bot=bot, answer=AsyncMock())
+        barrier.wait(timeout=5)
+        asyncio.run(handler.answer_yesterday(click))
+        return click.answer.await_args.args[0]
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        answers = [item.result() for item in [pool.submit(confirm) for _ in range(3)]]
+    assert sum("+1" in notice for notice in answers) == 1
+    assert answers.count(yesterday.EXPIRED) == 2
+    with factory() as db:
+        assert db.get(SessionUserState, (previous_id, 11)).poops_n == 1
+        assert db.scalars(select(PoopEvent.session_id)).all() == [previous_id]
+
+
 def test_daily_questions_only_refresh_their_chat_week_and_survive_rollback(pg):
     _, factory, sid, _ = pg
     from app.services.weekly_reports import enqueue_report

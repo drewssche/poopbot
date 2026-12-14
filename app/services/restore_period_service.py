@@ -65,14 +65,21 @@ def lock_restore_chat(db, chat_id: int) -> None:
     db.scalar(select(Chat).where(Chat.chat_id == chat_id).with_for_update())
 
 
-def add_missing_mark(db, *, sess: DaySession, user_id: int, marker: str | None = None) -> bool:
+def has_mark(db, *, sess: DaySession, user_id: int) -> bool:
     state = db.get(SessionUserState, (sess.session_id, user_id))
+    if state is not None and state.poops_n > 0:
+        return True
     existing = db.scalar(select(PoopEvent.id).where(
         PoopEvent.session_id == sess.session_id, PoopEvent.user_id == user_id,
         PoopEvent.origin_chat_id == sess.chat_id,
     ).limit(1))
-    if existing is not None or (state is not None and state.poops_n > 0):
+    return existing is not None
+
+
+def add_missing_mark(db, *, sess: DaySession, user_id: int, marker: str | None = None) -> bool:
+    if has_mark(db, sess=sess, user_id=user_id):
         return False
+    state = db.get(SessionUserState, (sess.session_id, user_id))
     if state is None:
         state = SessionUserState(session_id=sess.session_id, user_id=user_id)
         db.add(state)

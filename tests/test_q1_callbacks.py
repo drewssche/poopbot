@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -11,6 +11,7 @@ from sqlalchemy import create_engine, event, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
+from app.bot import yesterday
 from app.bot.handlers import callbacks_q1 as handler
 from app.db.base import Base
 from app.db.models import (
@@ -123,6 +124,50 @@ def test_private_flow_continues_after_expired_answer(scenario):
     asyncio.run(handler.q1_callbacks(s.cb))
     assert_mark(s.factory, 1, 1)
     assert s.cb.bot.edit_message_text.await_count == 2
+
+
+@pytest.mark.parametrize("action", ["q1:plus", "q1:plus_late"])
+@pytest.mark.parametrize("case", ["missing", "marked", "unavailable", "no_session"])
+def test_first_plus_offers_yesterday_once_without_changing_marks(scenario, monkeypatch, action, case):
+    s = scenario
+    monkeypatch.setattr(handler, "check_rate_limit", lambda *a, **kw: True)
+    monkeypatch.setattr(yesterday, "now_in_tz", lambda _: datetime(2026, 9, 29, 12))
+    s.cb.bot = AsyncMock(id=99, token="test")
+    s.cb.id = "12345678"
+    with s.factory.begin() as db:
+        if case != "no_session":
+            db.add(DaySession(session_id=2, chat_id=-100, session_date=s.today - timedelta(days=1), status="closed"))
+        if case == "marked":
+            db.add(SessionUserState(session_id=2, user_id=1, poops_n=2))
+        if action == "q1:plus_late":
+            db.add(CommandMessage(chat_id=-100, user_id=0, command=LATE_REMINDER_COMMAND,
+                                  session_date=s.today, message_id=11))
+
+    async def reply(method, **kwargs):
+        assert_mark(s.factory, 1, 1)
+        if case == "unavailable":
+            raise TelegramBadRequest(method=method, message="query is too old")
+
+    s.cb.bot.side_effect = reply
+    for index, (tap, count) in enumerate([(action, 1), ("q1:plus", 2), ("q1:minus", 1),
+                                          ("q1:minus", 0), ("q1:plus", 1)]):
+        s.cb.data = tap
+        s.cb.message.message_id = 11 if tap == "q1:plus_late" else 10
+        asyncio.run(handler.q1_callbacks(s.cb))
+        assert_mark(s.factory, 1, count)
+        notice = s.cb.answer.await_args.args[0]
+        assert (yesterday.FALLBACK in notice) == (case == "unavailable" and index == 0)
+        assert s.cb.bot.await_count == int(case in {"missing", "unavailable"})
+    with s.factory() as db:
+        assert db.scalar(select(PoopEvent.id).where(PoopEvent.session_id == 2)) is None
+        receipt = db.get(CommandMessage, (-100, 1, yesterday.PROMPT, s.today))
+        assert bool(receipt) == (case in {"missing", "unavailable"})
+    s.cb.bot.send_message.assert_not_awaited()
+    rows = s.cb.bot.edit_message_text.await_args.kwargs["reply_markup"].inline_keyboard
+    assert [[b.callback_data for b in row] for row in rows] == [
+        ["q1:minus", "q1:plus"], ["q1:yesterday"], ["q1:q2q3"],
+    ]
+    assert rows[1][0].text == "🧠 Приступ каловой деменции"
 
 
 def test_commit_failure_does_not_acknowledge_success(scenario, caplog):

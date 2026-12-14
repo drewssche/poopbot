@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.bot.keyboards.q1 import q1_keyboard
 from app.bot.keyboards.q2 import q2_keyboard
+from app.bot.yesterday import offer_yesterday
 from app.db.runtime import get_session_factory
 from app.db.models import CommandMessage, Session as DaySession, SessionMessage, SessionUserState
 from app.db.session import db_session
@@ -218,6 +219,10 @@ async def q1_callbacks(cb: CallbackQuery) -> None:
                 count = int(state.poops_n) if state else 0
                 popup = (f"Сохранено. Твоих отметок за день: {count}.\n{popup}" if cb.data != "q1:minus"
                          else f"Отметка удалена. Твоих отметок за день: {count}.")
+                if cb.data in {"q1:plus", "q1:plus_late"} and count == 1 and sess.session_date == window.session_date:
+                    notice = await offer_yesterday(cb, _session_factory, first_mark_date=sess.session_date)
+                    if notice:
+                        popup += f"\n{notice}"
 
             # Telegram acknowledgement must never roll back a saved action or
             # prevent refreshing Q1/private Q2 when the callback has expired.

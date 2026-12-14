@@ -102,6 +102,7 @@ def test_new_days_have_low_cards_and_working_buttons(env, chat):
     for call in bot.send_photo.await_args_list:
         assert Image.open(BytesIO(call.kwargs['photo'].data)).size == (840, 328)
         assert any(b.callback_data == 'q1:plus' for row in call.kwargs['reply_markup'].inline_keyboard for b in row)
+        assert [b.callback_data for b in call.kwargs['reply_markup'].inline_keyboard[1]] == ['q1:yesterday']
         assert units(call.kwargs['caption']) <= 1024
 
 

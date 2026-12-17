@@ -41,7 +41,7 @@ def fixture(tmp_path, monkeypatch):
     monkeypatch.setattr("app.services.mini_app_service.datetime", Daytime)
     monkeypatch.setattr(
         "app.services.group_daily_widget.get_session_window",
-        lambda _: SessionWindow(day, False, True),
+        lambda _: SessionWindow(day),
     )
     with factory.begin() as db:
         db.add_all(
@@ -129,7 +129,7 @@ def test_simultaneous_first_marks_and_retries_postgres(monkeypatch):
     day = date.today()
     monkeypatch.setattr(
         "app.services.group_daily_widget.get_session_window",
-        lambda _: SessionWindow(day, False, True),
+        lambda _: SessionWindow(day),
     )
     with factory.begin() as db:
         assert not db.scalar(select(Chat.chat_id).limit(1))

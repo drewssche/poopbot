@@ -137,8 +137,6 @@ def record_mark(db: Session, chat_id: int, user_id: int, body: dict, *, now: dat
     local_now = (now or datetime.now(UTC)).astimezone(ZoneInfo(chat.timezone))
     if body['date'] != local_now.date().isoformat():
         raise MarkRejected('Добавить отметку можно только за сегодня. Для прошлых дней используй восстановление в боте.')
-    if local_now.hour * 60 + local_now.minute < 5 or local_now.hour * 60 + local_now.minute >= 1435:
-        raise MarkRejected('Новая сессия начнётся в 00:05.')
     sess = get_or_create_session(db, chat_id, local_now.date())
     db.refresh(sess, with_for_update=True)
     if sess.status != 'active':
@@ -226,8 +224,6 @@ def change_mark(db: Session, chat_id: int, user_id: int, body: dict, *, now=None
     local_now = (now or datetime.now(UTC)).astimezone(ZoneInfo(chat.timezone))
     if day > local_now.date():
         raise MarkRejected('Нельзя менять отметки за будущие дни.')
-    if local_now.hour * 60 + local_now.minute < 5 or local_now.hour * 60 + local_now.minute >= 1435:
-        raise MarkRejected('Попробуй после начала новой сессии в 00:05.')
     sess = db.scalar(select(DaySession).where(DaySession.chat_id == chat_id,
                                               DaySession.session_date == day).with_for_update())
     # Query ownership before revealing whether this ID exists elsewhere.

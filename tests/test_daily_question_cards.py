@@ -36,7 +36,7 @@ def env(tmp_path, monkeypatch):
         db.add(ChatMember(chat_id=-1, user_id=1))
     monkeypatch.setattr('app.services.time_service.now_in_tz', lambda _: datetime(2026, 10, 21, 12))
     monkeypatch.setattr('app.services.scheduler_service.now_in_tz', lambda _: datetime(2026, 10, 21, 12))
-    monkeypatch.setattr('app.services.mini_app_message.get_session_window', lambda _: SessionWindow(DAY, False, True))
+    monkeypatch.setattr('app.services.mini_app_message.get_session_window', lambda _: SessionWindow(DAY))
     yield factory, bot, ReportWorker(bot, factory, 'unused')
     engine.dispose()
 

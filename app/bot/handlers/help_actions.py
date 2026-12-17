@@ -71,9 +71,6 @@ async def refresh_q1_after_settings_change(
     is_private_chat: bool,
 ) -> None:
     window = get_session_window(chat.timezone)
-    if window.is_blocked_window:
-        return
-
     sess = get_or_create_session(db, chat_id=chat_id, session_date=window.session_date)
     q1_id = get_session_message_id(db, sess.session_id, "Q1")
     if q1_id and sess.status != "closed":

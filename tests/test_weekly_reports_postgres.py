@@ -46,6 +46,27 @@ def add_mark(db, sid):
     return row.id
 
 
+def test_parallel_midnight_openers_share_one_chat_session(pg):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.services.repo_service import get_or_create_session
+
+    _, factory, _, _ = pg
+    barrier = Barrier(3)
+    tomorrow = DAY + timedelta(days=1)
+
+    def open_day(_):
+        with factory.begin() as db:
+            db.connection()
+            barrier.wait(timeout=5)
+            session = get_or_create_session(db, -11, tomorrow)
+            assert session.status == "active"
+            return session.session_id
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        assert len(set(pool.map(open_day, range(3)))) == 1
+
+
 def test_parallel_yesterday_confirmations_add_one_mark_in_closed_week(pg, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from datetime import datetime

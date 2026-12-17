@@ -251,12 +251,11 @@ def test_record_mark_atomic_idempotent_and_same_bot_statistics(db):
     assert db.query(MiniAppRequest).count() == 2
 
 
-def test_marks_reject_backdating_future_closed_window_limit_and_ambiguous_data(db):
+def test_marks_reject_backdating_future_closed_session_limit_and_ambiguous_data(db):
     from app.services.mini_app_service import record_mark, MarkRejected
     now = datetime(2026,10,2,12,tzinfo=UTC)
-    for when, mark in [(now,new_mark(date='2026-10-01')), (now,new_mark(date='2026-10-03')),
-                       (datetime(2026,10,1,21,2,tzinfo=UTC),new_mark())]:
-        with pytest.raises(MarkRejected): record_mark(db,-100,10,mark,now=when)
+    for day in ('2026-10-01', '2026-10-03'):
+        with pytest.raises(MarkRejected): record_mark(db,-100,10,new_mark(date=day),now=now)
         db.rollback()
     # The fixture contains a cross-chat historical copy: leave every row untouched.
     before = db.query(PoopEvent).count()
@@ -412,9 +411,33 @@ def test_mutation_cannot_edit_valid_event_of_another_user_or_chat(db):
         with pytest.raises(MarkRejected): record_mark(db,chat,user,body,now=now)
         db.rollback()
     assert db.get(PoopEvent,event_id).bristol == 4
-    for when in [datetime(2026,10,1,21,2,tzinfo=UTC), datetime(2026,10,2,20,56,tzinfo=UTC)]:
-        with pytest.raises(MarkRejected): record_mark(db,-100,10,body,now=when)
-        db.rollback()
+
+
+def test_minsk_midnight_allows_mark_edit_delete_and_retry_without_crossing_days(db):
+    from app.services.mini_app_service import MarkRejected, prepare_scope, record_mark
+
+    prepare_scope(db, 10, {'id': 10})
+    db.commit()
+    before = datetime(2026, 10, 2, 20, 59, 59, tzinfo=UTC)
+    midnight = datetime(2026, 10, 2, 21, 0, tzinfo=UTC)
+    after = datetime(2026, 10, 2, 21, 4, tzinfo=UTC)
+    mark = new_mark()
+    first = record_mark(db, 10, 10, mark, now=before)
+    db.commit()
+    event = db.get(PoopEvent, int(first['eventId']))
+    record_mark(db, 10, 10, mutation(event), now=before)
+    db.commit()
+    assert event.feeling == 'bad'
+    assert record_mark(db, 10, 10, mark, now=midnight)['repeated']
+    with pytest.raises(MarkRejected):
+        record_mark(db, 10, 10, new_mark(), now=midnight)
+    db.rollback()
+    record_mark(db, 10, 10, new_mark(date='2026-10-03'), now=midnight)
+    db.commit()
+    assert read_view(db, 10, 10, None, now=after)['counts'] == {'2026-10-02': 1, '2026-10-03': 1}
+    record_mark(db, 10, 10, mutation(event, 'delete'), now=after)
+    db.commit()
+    assert read_view(db, 10, 10, None, now=after)['counts'] == {'2026-10-03': 1}
 
 
 def test_refresh_closed_q1_keeps_closed_controls_and_corrected_count(db,monkeypatch):
@@ -428,13 +451,13 @@ def test_refresh_closed_q1_keeps_closed_controls_and_corrected_count(db,monkeypa
     sess = db.get(DaySession,event.session_id)
     sess.status = 'closed'
     db.add(SessionMessage(session_id=sess.session_id,kind='Q1',message_id=123)); db.commit()
-    monkeypatch.setattr(mini_app_message,'get_session_window',lambda _:SessionWindow(date(2026,10,3),False,True))
+    monkeypatch.setattr(mini_app_message,'get_session_window',lambda _:SessionWindow(date(2026,10,3)))
     record_mark(db,-100,10,mutation(event,'delete'),now=datetime(2026,10,3,12,tzinfo=UTC)); db.commit()
     payload = mini_app_message.current_message(db,-100,10,date(2026,10,2))
     assert payload['message_id'] == 123 and '🔒 Сессия закрыта.' in payload['text']
     assert payload['reply_markup']['inline_keyboard'][0][0]['callback_data'] == 'q1:forgot'
     assert '02.10.26' in payload['text'] and '— —' in payload['text']
-    monkeypatch.setattr(mini_app_message,'get_session_window',lambda _:SessionWindow(date(2026,10,4),False,True))
+    monkeypatch.setattr(mini_app_message,'get_session_window',lambda _:SessionWindow(date(2026,10,4)))
     assert mini_app_message.current_message(db,-100,10,date(2026,10,2))['reply_markup'] == {'inline_keyboard':[]}
 
 
@@ -539,7 +562,7 @@ def test_all_existing_questions_follow_app_create_edit_delete(db, monkeypatch):
     from app.services.mini_app_service import record_mark
     from app.db.models import SessionMessage
     now = datetime(2026,10,2,12,tzinfo=UTC)
-    monkeypatch.setattr(mini_app_message, 'get_session_window', lambda _: SessionWindow(now.date(),False,True))
+    monkeypatch.setattr(mini_app_message, 'get_session_window', lambda _: SessionWindow(now.date()))
     event_id = int(record_mark(db,-100,10,new_mark(),now=now)['eventId']); db.commit()
     event = db.get(PoopEvent,event_id)
     for kind, mid in [('Q1',101),('Q2',102),('Q3',103)]:
@@ -571,7 +594,7 @@ def test_question_refresh_preserves_closed_state_and_missing_messages(db, monkey
     sess.status = 'closed'
     # Missing Q1/Q2 must not prevent refreshing the existing Q3.
     db.add(SessionMessage(session_id=sess.session_id,kind='Q3',message_id=103));db.commit()
-    monkeypatch.setattr(mini_app_message, 'get_session_window', lambda _:SessionWindow(date(2026,10,3),False,True))
+    monkeypatch.setattr(mini_app_message, 'get_session_window', lambda _:SessionWindow(date(2026,10,3)))
     payloads = mini_app_message.current_messages(db,-100,10,now.date())
     assert len(payloads) == 1 and payloads[0]['message_id'] == 103
     assert payloads[0]['text'].startswith('🔒 Сессия закрыта.')

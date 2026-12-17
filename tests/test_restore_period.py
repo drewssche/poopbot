@@ -385,8 +385,6 @@ def test_closed_view_has_button_and_expired_view_does_not(factory, callbacks, mo
 
 
 def test_startup_adds_button_to_existing_yesterday_message(factory, callbacks, monkeypatch):
-    from app.services.time_service import SessionWindow
-    monkeypatch.setattr(scheduler, "get_session_window", lambda _: SessionWindow(TODAY, False, True))
     monkeypatch.setattr(scheduler, "now_in_tz", lambda _: datetime(2026, 10, 18, 12))
     with factory.begin() as db:
         add_day(db, TODAY - timedelta(days=1))

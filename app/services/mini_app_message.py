@@ -21,8 +21,6 @@ def current_messages(db, chat_id, user_id, changed_date=None):
     if not chat:
         return payloads
     window = get_session_window(chat.timezone)
-    if window.is_blocked_window:
-        return payloads
     sess = db.scalar(select(DaySession).where(
         DaySession.chat_id == chat_id,
         DaySession.session_date == (changed_date or window.session_date)))
@@ -46,8 +44,6 @@ def current_message(db, chat_id, user_id, changed_date=None):
     if not chat:
         return None
     window = get_session_window(chat.timezone)
-    if window.is_blocked_window:
-        return None
     sess = db.scalar(select(DaySession).where(DaySession.chat_id == chat_id, DaySession.session_date == (changed_date or window.session_date)))
     if not sess:
         return None

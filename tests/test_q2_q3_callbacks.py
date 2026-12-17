@@ -1,5 +1,5 @@
 import asyncio
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -38,7 +38,7 @@ def scenario(request, tmp_path, monkeypatch):
     monkeypatch.setattr(handler, 'init_db', lambda _: None)
     monkeypatch.setattr(handler, '_session_factory', factory)
     monkeypatch.setattr('app.core.config.load_settings', lambda: SimpleNamespace(database_url='unused'))
-    monkeypatch.setattr(handler, 'get_session_window', lambda _: SessionWindow(today, False, True))
+    monkeypatch.setattr(handler, 'get_session_window', lambda _: SessionWindow(today))
     cb = SimpleNamespace(
         data=f'{kind}:set:1:{choice}',
         from_user=SimpleNamespace(id=1, username=None, first_name='Test', last_name=None),
@@ -54,6 +54,37 @@ def assert_value(s, expected):
         assert getattr(db.scalar(select(PoopEvent)), s.field) == expected
         assert getattr(db.get(SessionUserState, (1, 1)), s.field) == expected
         assert db.get(SessionUserState, (1, 1)).poops_n == 1
+
+
+@pytest.mark.parametrize('chat_type', ['private', 'supergroup'])
+@pytest.mark.parametrize('reason', ['previous_day', 'unknown_message'])
+def test_stale_buttons_never_edit_todays_event(scenario, chat_type, reason):
+    s = scenario
+    s.cb.message.chat.type = chat_type
+    if chat_type != 'private':
+        s.cb.message.message_id = 20 if s.kind == 'q2' else 30
+    if reason == 'previous_day':
+        with s.factory.begin() as db:
+            db.get(DaySession, 1).session_date -= timedelta(days=1)
+    else:
+        s.cb.message.message_id = 99
+    asyncio.run(s.run(s.cb))
+    assert '/start' in s.cb.answer.await_args.args[0]
+    assert_value(s, None)
+    s.cb.bot.edit_message_text.assert_not_awaited()
+
+
+def test_detail_saved_before_midnight_does_not_reopen_after_midnight(scenario, monkeypatch):
+    s = scenario
+    handler = callbacks_q2 if s.kind == 'q2' else callbacks_q3
+
+    async def slow_ack(*args, **kwargs):
+        monkeypatch.setattr(handler, 'get_session_window', lambda _: SessionWindow(date(2026, 10, 20)))
+
+    s.cb.answer.side_effect = slow_ack
+    asyncio.run(s.run(s.cb))
+    assert_value(s, s.value)
+    s.cb.bot.edit_message_text.assert_not_awaited()
 
 
 @pytest.mark.parametrize('chat_type', ['private', 'supergroup'])

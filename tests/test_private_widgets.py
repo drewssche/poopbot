@@ -49,7 +49,7 @@ def factory(tmp_path, monkeypatch):
         )
     monkeypatch.setattr(
         "app.services.group_daily_widget.get_session_window",
-        lambda _: SessionWindow(DAY, False, True),
+        lambda _: SessionWindow(DAY),
     )
     return sessions
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import asyncio
-from datetime import UTC, datetime, timedelta, date, time
+from datetime import UTC, date, datetime, timedelta
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.interval import IntervalTrigger
@@ -24,7 +24,7 @@ from app.services.repo_service import (
     migrate_chat_settings,
     set_session_message_id,
 )
-from app.services.time_service import get_session_window, now_in_tz
+from app.services.time_service import now_in_tz
 from app.services.restore_period_service import can_mark_closed_session
 from app.services.q1_service import mention, render_q1, render_q1_private, should_show_restore_streak_button
 from app.services.q2_q3_service import ensure_q2_q3_exist, should_show_q2_q3_button
@@ -184,7 +184,6 @@ async def _process_chat(bot: Bot, session_factory: sessionmaker, chat_id: int) -
         if chat is None or not chat.is_enabled:
             return
 
-        window = get_session_window(chat.timezone)
         now_local = now_in_tz(chat.timezone)
         local_time = now_local.time()
         local_date = now_local.date()
@@ -192,10 +191,11 @@ async def _process_chat(bot: Bot, session_factory: sessionmaker, chat_id: int) -
         post_min = chat.post_time.hour * 60 + chat.post_time.minute
         late_min = 23 * 60 + 30
         periodic_min = 9 * 60
-        close_cutoff = time(23, 55)
         notifications_enabled = bool(chat.notifications_enabled)
         late_reminder_enabled = bool(chat.late_reminder_enabled)
         q2_q3_enabled = bool(chat.q2_q3_enabled)
+
+        await close_past_sessions(bot, db, chat, local_date)
 
         # Recalculate once per day in a narrow low-traffic window,
         # so daytime polling is not impacted by heavy DB work.
@@ -207,36 +207,11 @@ async def _process_chat(bot: Bot, session_factory: sessionmaker, chat_id: int) -
         if should_recalc_now:
             _recalculate_streaks_from_history(db, chat_id, local_date)
             _streak_recalc_date[chat_id] = local_date
-            await _refresh_current_q1_view(bot, db, chat_id, window.session_date)
 
-        active_sessions = db.scalars(
-            select(DaySession)
-            .where(DaySession.chat_id == chat_id, DaySession.status == "active")
-            .order_by(DaySession.session_date.asc())
-        ).all()
-        for active_sess in active_sessions:
-            is_past_day = active_sess.session_date < local_date
-            is_today_after_cutoff = active_sess.session_date == local_date and local_time >= close_cutoff
-            if is_past_day or is_today_after_cutoff:
-                await _close_session(bot, db, chat_id, active_sess.session_id, chat.timezone)
-
-        sess = get_or_create_session(db, chat_id=chat_id, session_date=window.session_date)
-
-        # 23:55 - close session
-        if local_time >= close_cutoff:
-            if sess.status != "closed":
-                await _close_session(bot, db, chat_id, sess.session_id, chat.timezone)
-            return
-
+        sess = get_or_create_session(db, chat_id=chat_id, session_date=local_date)
         if sess.status == "closed":
             return
 
-        # 23:55-00:05 blocked window: do not post anything
-        if window.is_blocked_window:
-            return
-
-        # РђРІС‚РѕРїРѕСЃС‚ Q1 РІ chat.post_time (СЂР°Р±РѕС‚Р°РµС‚ С‚РѕР»СЊРєРѕ РїРѕСЃР»Рµ РїРµСЂРІРѕРіРѕ /start,
-        # РїРѕС‚РѕРјСѓ С‡С‚Рѕ Chat РїРѕСЏРІР»СЏРµС‚СЃСЏ РІ Р‘Р” С‚РѕР»СЊРєРѕ РєРѕРіРґР° РµРіРѕ СЃРѕР·РґР°Р»Рё РєРѕРјР°РЅРґРѕР№ /start РёР»Рё /help /stats)
         # Catch-up mode: if exact minute was missed (network outage), post later in same session
         # while Q1 is still absent.
         if notifications_enabled and now_min >= post_min:
@@ -244,14 +219,14 @@ async def _process_chat(bot: Bot, session_factory: sessionmaker, chat_id: int) -
             if not q1_id:
                 delay_min = now_min - post_min
                 if delay_min > _Q1_CATCHUP_MAX_DELAY_MIN:
-                    if _q1_catchup_skip_date.get(chat_id) != window.session_date:
+                    if _q1_catchup_skip_date.get(chat_id) != local_date:
                         logger.warning(
                             "Skipping stale Q1 catch-up chat_id=%s delayed_by_min=%s max_delay_min=%s",
                             chat_id,
                             delay_min,
                             _Q1_CATCHUP_MAX_DELAY_MIN,
                         )
-                        _q1_catchup_skip_date[chat_id] = window.session_date
+                        _q1_catchup_skip_date[chat_id] = local_date
                     return
                 if delay_min > 0:
                     logger.warning(
@@ -264,7 +239,7 @@ async def _process_chat(bot: Bot, session_factory: sessionmaker, chat_id: int) -
                     db,
                     chat_id,
                     sess.session_id,
-                    window.session_date,
+                    local_date,
                     q2_q3_enabled=q2_q3_enabled,
                 )
 
@@ -287,35 +262,26 @@ async def _recover_chat_q1_on_startup(bot: Bot, session_factory: sessionmaker, c
         if chat is None or not chat.is_enabled or not bool(chat.notifications_enabled):
             return False
 
-        window = get_session_window(chat.timezone)
         now_local = now_in_tz(chat.timezone)
         local_time = now_local.time()
         now_min = local_time.hour * 60 + local_time.minute
         post_min = chat.post_time.hour * 60 + chat.post_time.minute
-        close_cutoff = time(23, 55)
 
-        active_sessions = db.scalars(
-            select(DaySession)
-            .where(DaySession.chat_id == chat_id, DaySession.status == "active")
-            .order_by(DaySession.session_date.asc())
-        ).all()
-        for active_sess in active_sessions:
-            is_past_day = active_sess.session_date < window.session_date
-            is_today_after_cutoff = active_sess.session_date == window.session_date and local_time >= close_cutoff
-            if is_past_day or is_today_after_cutoff:
-                await _close_session(bot, db, chat_id, active_sess.session_id, chat.timezone)
+        local_date = now_local.date()
+        closed = await close_past_sessions(bot, db, chat, local_date)
+        yesterday = local_date - timedelta(days=1)
+        if yesterday not in closed:
+            yesterday_sess = db.scalar(select(DaySession).where(
+                DaySession.chat_id == chat_id,
+                DaySession.session_date == yesterday,
+                DaySession.status == "closed",
+            ))
+            if yesterday_sess is not None:
+                await _lock_q1(bot, db, chat_id, yesterday_sess.session_id)
 
-        yesterday_sess = db.scalar(select(DaySession).where(
-            DaySession.chat_id == chat_id,
-            DaySession.session_date == window.session_date - timedelta(days=1),
-            DaySession.status == "closed",
-        ))
-        if yesterday_sess is not None:
-            await _lock_q1(bot, db, chat_id, yesterday_sess.session_id)
+        sess = get_or_create_session(db, chat_id=chat_id, session_date=local_date)
 
-        sess = get_or_create_session(db, chat_id=chat_id, session_date=window.session_date)
-
-        if local_time >= close_cutoff or sess.status == "closed" or window.is_blocked_window:
+        if sess.status == "closed":
             return False
         if now_min < post_min:
             return False
@@ -327,7 +293,7 @@ async def _recover_chat_q1_on_startup(bot: Bot, session_factory: sessionmaker, c
             db,
             chat_id,
             sess.session_id,
-            window.session_date,
+            local_date,
             q2_q3_enabled=bool(chat.q2_q3_enabled),
         )
         logger.warning(
@@ -445,6 +411,34 @@ async def _send_late_reminder(bot: Bot, db, chat_id: int, session_id: int) -> No
     logger.info("Sent late reminder chat_id=%s session_id=%s", chat_id, session_id)
 
 
+async def close_past_sessions(bot: Bot, db, chat: Chat, today: date) -> set[date]:
+    """Close only elapsed dates, even when /start beats the first scheduler tick."""
+    past = db.scalars(
+        select(DaySession).where(
+            DaySession.chat_id == chat.chat_id,
+            DaySession.status == "active",
+            DaySession.session_date < today,
+        ).order_by(DaySession.session_date).with_for_update(skip_locked=True)
+    ).all()
+    for sess in past:
+        await _close_session(bot, db, chat.chat_id, sess.session_id, chat.timezone)
+    if past:
+        db.flush()
+    return {sess.session_date for sess in past}
+
+
+def _apply_streak_day(streak: UserStreak, day: date, marked: bool) -> None:
+    """Closing a session and the follow-up check can both see the same day."""
+    last = streak.last_poop_date
+    if last is not None and last > day:
+        return
+    if not marked:
+        streak.current_streak = 0
+    elif last != day:
+        streak.current_streak = streak.current_streak + 1 if last == day - timedelta(days=1) else 1
+        streak.last_poop_date = day
+
+
 async def _close_session(bot: Bot, db, chat_id: int, session_id: int, tz_name: str) -> None:
     sess = db.get(DaySession, session_id)
     if sess is None or sess.status == "closed":
@@ -453,7 +447,6 @@ async def _close_session(bot: Bot, db, chat_id: int, session_id: int, tz_name: s
     sess.status = "closed"
     sess.end_at = datetime.now(UTC)
 
-    # СЃС‚СЂРёРєРё: РµСЃР»Рё СЃРµРіРѕРґРЅСЏ poops_n > 0 в†’ +1 РґРµРЅСЊ РїРѕРґСЂСЏРґ, РёРЅР°С‡Рµ СЃР±СЂРѕСЃ
     member_rows = db.execute(
         select(UserStreak.user_id, UserStreak).where(UserStreak.chat_id == chat_id)
     ).all()
@@ -467,19 +460,9 @@ async def _close_session(bot: Bot, db, chat_id: int, session_id: int, tz_name: s
         ).all()
     }
 
-    local_date = sess.session_date
-
     for user_id, streak in member_rows:
-        if int(user_id) in positive_user_ids:
-            if streak.last_poop_date == (local_date - timedelta(days=1)):
-                streak.current_streak += 1
-            else:
-                streak.current_streak = 1
-            streak.last_poop_date = local_date
-        else:
-            streak.current_streak = 0
+        _apply_streak_day(streak, sess.session_date, int(user_id) in positive_user_ids)
 
-    # Р»РѕС‡РёРј Q1/Q2/Q3 (РµСЃР»Рё СЃРѕРѕР±С‰РµРЅРёР№ РЅРµС‚ вЂ” СЃРїРѕРєРѕР№РЅРѕ РїСЂРѕРїСѓСЃРєР°РµРј)
     await _lock_q1(bot, db, chat_id, session_id)
     await _lock_simple(bot, db, chat_id, session_id, "Q2", Q2_TEXT)
     await _lock_simple(bot, db, chat_id, session_id, "Q3", Q3_TEXT)
@@ -623,16 +606,4 @@ def _recalculate_streaks_from_history(db, chat_id: int, today: date) -> None:
             streak = UserStreak(chat_id=chat_id, user_id=uid_int, current_streak=0, last_poop_date=None)
             db.add(streak)
 
-        if uid_int in positive_user_ids:
-            # Была отметка вчера — продолжаем стрик
-            if streak.last_poop_date == yesterday:
-                streak.current_streak += 1
-            elif streak.last_poop_date is None or streak.last_poop_date < yesterday:
-                # Разрыв был, но вчера отметился — начинаем новый стрик
-                streak.current_streak = 1
-            # else: last_poop_date == today (уже обновлено ранее) — не меняем
-            streak.last_poop_date = yesterday
-        else:
-            # Не было отметки вчера — сбрасываем стрик
-            streak.current_streak = 0
-            # last_poop_date не сбрасываем — это история последней отметки
+        _apply_streak_day(streak, yesterday, uid_int in positive_user_ids)

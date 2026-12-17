@@ -37,7 +37,7 @@ async def main():
                         )
                         .with_for_update()
                     )
-                    if not sess or sess.status != "active" or window.is_blocked_window:
+                    if not sess or not window.accepts(sess):
                         raise RuntimeError("No active session")
                     mapping = db.get(
                         SessionMessage, (sess.session_id, "Q1"), with_for_update=True

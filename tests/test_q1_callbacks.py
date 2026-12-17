@@ -38,7 +38,7 @@ def scenario(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(handler, "init_db", lambda _: None)
     monkeypatch.setattr(handler, "_session_factory", factory)
     monkeypatch.setattr("app.core.config.load_settings", lambda: SimpleNamespace(database_url="unused"))
-    monkeypatch.setattr(handler, "get_session_window", lambda _: SessionWindow(today, False, True))
+    monkeypatch.setattr(handler, "get_session_window", lambda _: SessionWindow(today))
     caplog.set_level(logging.INFO, logger=handler.__name__)
     cb = SimpleNamespace(
         message=SimpleNamespace(
@@ -191,22 +191,71 @@ def test_commit_failure_does_not_acknowledge_success(scenario, caplog):
     assert "outcome=saved" not in caplog.text
 
 
-@pytest.mark.parametrize("rejection", ["closed_session", "unknown_message", "blocked_window"])
-def test_rejected_action_logs_reason_and_creates_no_mark(scenario, monkeypatch, caplog, rejection):
+@pytest.mark.parametrize("rejection", ["closed_session", "unknown_message"])
+def test_rejected_action_logs_reason_and_creates_no_mark(scenario, caplog, rejection):
     s = scenario
     if rejection == "closed_session":
         with s.factory.begin() as db:
             db.get(DaySession, 1).status = "closed"
-    elif rejection == "unknown_message":
-        s.cb.message.message_id = 999
     else:
-        monkeypatch.setattr(handler, "get_session_window", lambda _: SessionWindow(s.today, True, False))
+        s.cb.message.message_id = 999
     asyncio.run(handler.q1_callbacks(s.cb))
     with s.factory() as db:
         assert db.get(SessionUserState, (1, 1)) is None
         assert db.scalar(select(PoopEvent.id)) is None
     assert f"outcome={rejection}" in caplog.text
     assert "outcome=saved" not in caplog.text
+
+
+@pytest.mark.parametrize("action", ["q1:plus", "q1:minus", "q1:restore_streak", "q1:q2q3", "q1:plus_late"])
+def test_midnight_rejects_yesterdays_still_active_buttons(scenario, monkeypatch, action):
+    s = scenario
+    tomorrow = s.today + timedelta(days=1)
+    monkeypatch.setattr(handler, "get_session_window", lambda _: SessionWindow(tomorrow))
+    s.cb.data = action
+    if action == "q1:plus_late":
+        with s.factory.begin() as db:
+            db.add(CommandMessage(chat_id=-100, user_id=0, command=LATE_REMINDER_COMMAND,
+                                  session_date=s.today, message_id=11))
+        s.cb.message.message_id = 11
+        s.cb.message.reply_to_message = SimpleNamespace(message_id=10)
+    run = handler.q1_open_q2_q3 if action == "q1:q2q3" else handler.q1_callbacks
+    asyncio.run(run(s.cb))
+    assert "/start" in s.cb.answer.await_args.args[0]
+    with s.factory() as db:
+        assert db.get(DaySession, 1).status == "active"
+        assert db.scalar(select(PoopEvent)) is None
+        assert db.scalar(select(SessionUserState)) is None
+    # A tap on the expired card must not rate-limit the first tap on today's one.
+    with s.factory.begin() as db:
+        from app.services.repo_service import get_or_create_session
+        sid = get_or_create_session(db, -100, tomorrow).session_id
+        db.add(SessionMessage(session_id=sid, kind="Q1", message_id=12))
+    s.cb.message.message_id = 12
+    s.cb.data = "q1:plus"
+    asyncio.run(handler.q1_callbacks(s.cb))
+    assert_mark(s.factory, sid, 1)
+
+
+def test_last_second_mark_stays_on_previous_day_when_telegram_ack_crosses_midnight(scenario, monkeypatch):
+    from app.services import time_service
+
+    s = scenario
+    clock = [datetime(2026, 9, 29, 23, 59, 59)]
+    monkeypatch.setattr(time_service, "now_in_tz", lambda _: clock[0])
+    monkeypatch.setattr(handler, "get_session_window", time_service.get_session_window)
+
+    async def slow_ack(*args, **kwargs):
+        assert_mark(s.factory, 1, 1)
+        clock[0] += timedelta(seconds=1)
+
+    s.cb.answer.side_effect = slow_ack
+    asyncio.run(handler.q1_callbacks(s.cb))
+    s.cb.answer.assert_awaited_once()
+    s.cb.bot.edit_message_text.assert_not_awaited()
+    assert_mark(s.factory, 1, 1)
+    with s.factory() as db:
+        assert db.scalars(select(DaySession.session_date)).all() == [s.today]
 
 
 def test_refresh_failure_preserves_mark_without_prompting_duplicate(scenario, caplog):

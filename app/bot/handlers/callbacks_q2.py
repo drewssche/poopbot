@@ -14,7 +14,7 @@ from app.bot.keyboards.q1 import q1_keyboard
 from app.bot.keyboards.q2 import q2_keyboard
 from app.bot.keyboards.q3 import q3_keyboard
 from app.db.runtime import get_session_factory
-from app.db.models import ChatMember, Session as DaySession, SessionMessage, SessionUserState, User
+from app.db.models import ChatMember, SessionUserState, User
 from app.db.session import db_session
 from app.services.poop_event_service import ensure_events_count, list_events, normalize_session_user_state_to_origin_chat
 from app.services.q1_card_service import edit_question
@@ -22,12 +22,12 @@ from app.services.q1_service import render_q1, render_q1_private, should_show_re
 from app.services.q2_q3_service import render_q2_text, render_q3_private_text, should_show_q2_q3_button
 from app.services.rate_limit_service import check_rate_limit
 from app.services.repo_service import (
-    get_or_create_session,
+    get_question_session,
     get_session_message_id,
     upsert_chat,
     upsert_user,
 )
-from app.services.time_service import get_session_window, now_in_tz
+from app.services.time_service import get_session_window
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -110,58 +110,18 @@ async def q2_callbacks(cb: CallbackQuery) -> None:
         chat = upsert_chat(db, chat_id)
         window = get_session_window(chat.timezone)
 
-        if window.is_blocked_window:
-            await cb.answer("\u041d\u043e\u0432\u0430\u044f \u0441\u0435\u0441\u0441\u0438\u044f \u043d\u0430\u0447\u043d\u0451\u0442\u0441\u044f \u0432 00:05", show_alert=False)
+        kind = "Q1" if is_private_chat else "Q2"
+        sess = get_question_session(db, chat_id, kind, cb.message.message_id)
+        if (sess is None or not window.accepts(sess)
+                or not get_session_message_id(db, sess.session_id, "Q1")):
+            await cb.answer("Этот вопрос устарел. Открой сегодняшний опрос через /start.", show_alert=False)
             return
 
         if not check_rate_limit(db, chat_id=chat_id, user_id=user.id, scope="Q2", cooldown_seconds=2):
-            await cb.answer("\u041d\u0435 \u0442\u0430\u043a \u0431\u044b\u0441\u0442\u0440\u043e, \u0437\u0434\u043e\u0440\u043e\u0432\u044f\u043a", show_alert=False)
+            await cb.answer("Не так быстро, здоровяк", show_alert=False)
             return
 
         upsert_user(db, user_id=user.id, username=user.username, first_name=user.first_name, last_name=user.last_name)
-        sess = None
-        if is_private_chat:
-            sess = db.scalar(
-                select(DaySession)
-                .join(SessionMessage, SessionMessage.session_id == DaySession.session_id)
-                .where(
-                    DaySession.chat_id == chat_id,
-                    SessionMessage.kind == "Q1",
-                    SessionMessage.message_id == cb.message.message_id,
-                )
-            )
-        if sess is None:
-            sess = db.scalar(
-                select(DaySession)
-                .join(SessionMessage, SessionMessage.session_id == DaySession.session_id)
-                .where(
-                    DaySession.chat_id == chat_id,
-                    SessionMessage.kind == "Q2",
-                    SessionMessage.message_id == cb.message.message_id,
-                )
-            )
-        if sess is None:
-            sess = get_or_create_session(db, chat_id=chat_id, session_date=window.session_date)
-
-        if sess.status == "closed":
-            await cb.answer("\u0421\u0435\u0441\u0441\u0438\u044f \u0437\u0430\u043a\u0440\u044b\u0442\u0430", show_alert=False)
-            return
-
-        q1_msg_id = get_session_message_id(db, sess.session_id, "Q1")
-        if not q1_msg_id and not is_private_chat:
-            await cb.answer("\u041d\u0435\u0430\u043a\u0442\u0443\u0430\u043b\u044c\u043d\u043e", show_alert=False)
-            return
-        if not q1_msg_id and is_private_chat:
-            q1_msg_id = cb.message.message_id
-            from app.services.repo_service import set_session_message_id
-
-            set_session_message_id(db, sess.session_id, "Q1", q1_msg_id)
-
-        q2_msg_id = get_session_message_id(db, sess.session_id, "Q2")
-        if (not is_private_chat) and q2_msg_id and cb.message.message_id != q2_msg_id:
-            await cb.answer("\u041d\u0435\u0430\u043a\u0442\u0443\u0430\u043b\u044c\u043d\u043e", show_alert=False)
-            return
-
         db.scalar(select(User).where(User.user_id == user.id).with_for_update())
         normalize_session_user_state_to_origin_chat(
             db,
@@ -212,6 +172,8 @@ async def q2_callbacks(cb: CallbackQuery) -> None:
         logger.info("Q2 action chat_id=%s user_id=%s session_id=%s action=%s outcome=%s",
                     chat_id, user.id, sess.session_id, cb.data, "saved" if changed else "unchanged")
         await answer_callback(cb, popup)
+        if not get_session_window(chat.timezone).accepts(sess):
+            return
 
         evt = events_by_n.get(selected_n)
         active_choice = _choice_from_bristol(evt.bristol if evt else None)

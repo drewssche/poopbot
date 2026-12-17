@@ -11,7 +11,7 @@ from app.bot.keyboards.q1 import q1_keyboard
 from app.bot.keyboards.q2 import q2_keyboard
 from app.bot.yesterday import offer_yesterday
 from app.db.runtime import get_session_factory
-from app.db.models import CommandMessage, Session as DaySession, SessionMessage, SessionUserState
+from app.db.models import CommandMessage, SessionUserState
 from app.db.session import db_session
 from app.services.command_message_service import (
     get_any_command_message_id,
@@ -34,6 +34,7 @@ from app.services.time_service import get_time_slot, get_slot_popup
 from app.services.repo_service import (
     ensure_chat_member,
     get_or_create_session,
+    get_question_session,
     get_session_message_id,
     set_session_message_id,
     upsert_chat,
@@ -111,57 +112,28 @@ async def q1_callbacks(cb: CallbackQuery) -> None:
             chat = upsert_chat(db, chat_id=chat_id)
             window = get_session_window(chat.timezone)
 
-            if window.is_blocked_window:
-                _log_q1_result(cb, "blocked_window")
-                await cb.answer("Новая сессия начнётся в 00:05", show_alert=False)
-                return
-
-            rate_limit_scope = "Q1_RESTORE" if cb.data == "q1:restore_streak" else "Q1"
-            cooldown_seconds = 4 if cb.data == "q1:restore_streak" else 2
-            if not check_rate_limit(
-                db,
-                chat_id=chat_id,
-                user_id=user.id,
-                scope=rate_limit_scope,
-                cooldown_seconds=cooldown_seconds,
-            ):
-                _log_q1_result(cb, "rate_limited")
-                await cb.answer("Не так быстро, здоровяк", show_alert=False)
-                return
-
-            upsert_user(db, user_id=user.id, username=user.username, first_name=user.first_name, last_name=user.last_name)
-            db.flush()
-            current_sess = get_or_create_session(db, chat_id=chat_id, session_date=window.session_date)
-
             if cb.data == "q1:plus_late":
-                reminder_command = LATE_REMINDER_COMMAND
-                if not _resolve_reminder_context(db, chat_id, current_sess, cb, reminder_command):
-                    _log_q1_result(cb, "stale_reminder", current_sess.session_id)
-                    await cb.answer("Неактуально", show_alert=False)
+                sess = get_or_create_session(db, chat_id=chat_id, session_date=window.session_date)
+                if not _resolve_reminder_context(db, chat_id, sess, cb, LATE_REMINDER_COMMAND):
+                    _log_q1_result(cb, "stale_reminder", sess.session_id)
+                    db.rollback()
+                    await cb.answer("Это напоминание устарело. Открой сегодняшний опрос через /start.", show_alert=False)
                     return
-                sess = current_sess
             else:
-                sess = db.scalar(
-                    select(DaySession)
-                    .join(SessionMessage, SessionMessage.session_id == DaySession.session_id)
-                    .where(
-                        DaySession.chat_id == chat_id,
-                        SessionMessage.kind == "Q1",
-                        SessionMessage.message_id == cb.message.message_id,
-                    )
-                )
-                if sess is None and recover_question(db, current_sess, cb.message, getattr(cb.bot, "id", None)):
-                    sess = current_sess
-                    _log_q1_result(cb, "recovered_message", sess.session_id)
+                sess = get_question_session(db, chat_id, "Q1", cb.message.message_id)
                 if sess is None:
-                    _log_q1_result(cb, "unknown_message")
-                    await cb.answer("Неактуально", show_alert=False)
-                    return
+                    sess = get_or_create_session(db, chat_id=chat_id, session_date=window.session_date)
+                    if not recover_question(db, sess, cb.message, getattr(cb.bot, "id", None)):
+                        _log_q1_result(cb, "unknown_message")
+                        db.rollback()
+                        await cb.answer("Неактуально", show_alert=False)
+                        return
+                    _log_q1_result(cb, "recovered_message", sess.session_id)
 
             session_id = sess.session_id
-            if sess.status == "closed":
+            if not window.accepts(sess):
                 _log_q1_result(cb, "closed_session", session_id)
-                await cb.answer("Сессия закрыта", show_alert=False)
+                await cb.answer("Этот день завершён. Открой сегодняшний опрос через /start.", show_alert=False)
                 return
 
             q1_msg_id = get_session_message_id(db, sess.session_id, "Q1")
@@ -181,9 +153,20 @@ async def q1_callbacks(cb: CallbackQuery) -> None:
                     await cb.answer("Неактуально", show_alert=False)
                     return
 
+            upsert_user(db, user_id=user.id, username=user.username, first_name=user.first_name, last_name=user.last_name)
+            db.flush()
+            if not check_rate_limit(
+                db, chat_id=chat_id, user_id=user.id,
+                scope="Q1_RESTORE" if cb.data == "q1:restore_streak" else "Q1",
+                cooldown_seconds=4 if cb.data == "q1:restore_streak" else 2,
+            ):
+                _log_q1_result(cb, "rate_limited")
+                await cb.answer("Не так быстро, здоровяк", show_alert=False)
+                return
+
             if cb.data == "q1:restore_streak":
                 ensure_chat_member(db, chat_id=chat_id, user_id=user.id)
-                changed, popup = restore_streak_for_user(db, chat_id, user.id, current_sess.session_date)
+                changed, popup = restore_streak_for_user(db, chat_id, user.id, sess.session_date)
             elif cb.data == "q1:minus":
                 changed, popup = apply_minus(db, sess.session_id, user.id)
             else:
@@ -240,6 +223,10 @@ async def q1_callbacks(cb: CallbackQuery) -> None:
                     chat_id, user.id, cb.message.message_id, session_id, cb.data, reason,
                 )
 
+            # Telegram may have acknowledged yesterday's last tap after midnight.
+            # Leave the closed card and its restore button to the scheduler.
+            if not get_session_window(chat.timezone).accepts(sess):
+                return
             text = (
                 render_q1_private(db, chat_id=chat_id, session_id=sess.session_id, user_id=user.id, session_date=sess.session_date)
                 if is_private_chat
@@ -362,21 +349,9 @@ async def q1_open_q2_q3(cb: CallbackQuery) -> None:
         with db_session(_session_factory) as db:
             chat = upsert_chat(db, chat_id=chat_id)
             window = get_session_window(chat.timezone)
-            if window.is_blocked_window:
-                await cb.answer("Новая сессия начнётся в 00:05", show_alert=False)
-                return
-
-            sess = db.scalar(
-                select(DaySession)
-                .join(SessionMessage, SessionMessage.session_id == DaySession.session_id)
-                .where(
-                    DaySession.chat_id == chat_id,
-                    SessionMessage.kind == "Q1",
-                    SessionMessage.message_id == cb.message.message_id,
-                )
-            )
-            if sess is None or sess.status == "closed":
-                await cb.answer("Неактуально", show_alert=False)
+            sess = get_question_session(db, chat_id, "Q1", cb.message.message_id)
+            if sess is None or not window.accepts(sess):
+                await cb.answer("Открой сегодняшний опрос через /start.", show_alert=False)
                 return
 
             if cb.message.chat.type == "private":

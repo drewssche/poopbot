@@ -55,7 +55,7 @@ The same endpoint accepts `{action:"edit", requestId, eventId, version, date,
 kind, feeling}` or `{action:"delete", requestId, eventId, version, date}`.
 Each read event includes an opaque revision. Only the signed user's records in
 the authorized chat are writable, including past/closed sessions. Future dates
-and the technical window are rejected. A stale revision fails with 409 and the
+are rejected. A stale revision fails with 409 and the
 UI reloads the calendar, preventing silent overwrites. UUID receipts cover edits
 and deletions as well as creation. Deletion closes numbering gaps, synchronizes
 SessionUserState to the remaining last event and rebuilds the historical streak
@@ -66,8 +66,9 @@ Calendar yellow badges already show the actual number of the user's marks in
 this chat for days with more than one mark. They are part of the expanded month
 calendar, not the compact week selector. One mark has no badge.
 
-For creation, the server allows only today's active session, outside the 23:55–00:05 technical
-window, up to the bot's existing limit of 10. It uses shared Q1 logic, updates
+For creation, the server allows up to 10 marks in today's active session.
+The date changes at local midnight in the chat's timezone, with no downtime.
+The server uses shared Q1 logic, updates
 PoopEvent and SessionUserState atomically, and locks the user across bot/app +/−
 actions and bot Q2/Q3 writes. It refuses ambiguous origin/count/numbering data instead of repairing it.
 No historical data migration runs.

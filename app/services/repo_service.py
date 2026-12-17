@@ -5,6 +5,7 @@ import logging
 from typing import Optional
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.db.models import Chat, User, ChatMember, Session as DaySession, SessionMessage, SessionUserState, UserStreak
@@ -86,11 +87,34 @@ def ensure_chat_member(db: Session, chat_id: int, user_id: int) -> ChatMember:
 def get_or_create_session(db: Session, chat_id: int, session_date: date) -> DaySession:
     stmt = select(DaySession).where(DaySession.chat_id == chat_id, DaySession.session_date == session_date)
     sess = db.scalar(stmt)
-    if sess is None:
-        sess = DaySession(chat_id=chat_id, session_date=session_date, status="active", start_at=datetime.now(UTC), end_at=None)
-        db.add(sess)
-        db.flush()  # to get session_id
+    if sess is not None:
+        return sess
+    # The scheduler, /start and the Mini App can all open the same day at midnight.
+    if db.get_bind().dialect.name == "postgresql":
+        db.flush()  # A new chat may still be pending.
+        db.execute(
+            pg_insert(DaySession)
+            .values(chat_id=chat_id, session_date=session_date)
+            .on_conflict_do_nothing(index_elements=["chat_id", "session_date"])
+        )
+        return db.execute(stmt).scalar_one()
+    sess = DaySession(chat_id=chat_id, session_date=session_date)
+    db.add(sess)
+    db.flush()
     return sess
+
+
+def get_question_session(db: Session, chat_id: int, kind: str, message_id: int) -> DaySession | None:
+    """Resolve the actual question before checking its local date."""
+    return db.scalar(
+        select(DaySession)
+        .join(SessionMessage, SessionMessage.session_id == DaySession.session_id)
+        .where(
+            DaySession.chat_id == chat_id,
+            SessionMessage.kind == kind,
+            SessionMessage.message_id == message_id,
+        )
+    )
 
 
 def get_session_message_id(db: Session, session_id: int, kind: str) -> Optional[int]:

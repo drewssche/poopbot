@@ -67,13 +67,15 @@ class RecalculateStreaksIncrementalTests(unittest.TestCase):
         self._add_user(user_id)
         self._add_member(chat_id, user_id)
 
-        # Был стрик 5 дней, последняя отметка - вчера
-        self._add_streak(chat_id, user_id, current_streak=5, last_poop_date=self.yesterday)
+        # Был стрик 5 дней, последняя отметка - позавчера
+        self._add_streak(chat_id, user_id, current_streak=5, last_poop_date=self.yesterday - timedelta(days=1))
 
         # Пользователь отметился вчера
         self._add_session_and_event(chat_id, user_id, self.yesterday)
 
         _recalculate_streaks_from_history(self.db, chat_id, self.today)
+
+        _recalculate_streaks_from_history(self.db, chat_id, self.today)  # Повторный запуск.
 
         streak = self.db.query(UserStreak).filter_by(chat_id=chat_id, user_id=user_id).one()
         self.assertEqual(streak.current_streak, 6)  # 5 + 1
@@ -132,7 +134,7 @@ class RecalculateStreaksIncrementalTests(unittest.TestCase):
         self._add_member(chat_id, user2)
 
         # User1: отметился вчера, стрик продолжается
-        self._add_streak(chat_id, user1, current_streak=3, last_poop_date=self.yesterday)
+        self._add_streak(chat_id, user1, current_streak=3, last_poop_date=self.yesterday - timedelta(days=1))
         self._add_session_and_event(chat_id, user1, self.yesterday)
 
         # User2: не отметился вчера, стрик сбрасывается

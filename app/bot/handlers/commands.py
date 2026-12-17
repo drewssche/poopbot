@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 from datetime import date, timedelta
 
 from aiogram import F, Router
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.types import Message
 
@@ -36,6 +38,7 @@ from app.services.app_setting_service import RESTORE_CLAIM_ENABLED_KEY, get_bool
 from app.services.restore_period_service import ensure_restore_period
 from app.services.scheduler_telegram import safe_edit_message_text
 from app.services.q1_card_service import edit_question, send_question
+from app.services.scheduler_service import close_past_sessions
 from app.services.time_service import get_session_window, now_in_tz
 
 router = Router()
@@ -67,8 +70,8 @@ def _help_root_text(tz_name: str) -> str:
         "• `/stats` — подробная статистика (моя, чатовая, глобальная, между чатами).\n\n"
         "Как работает сессия:\n"
         f"• Таймзона этого чата: `{tz_name}`.\n"
-        "• Активная сессия: `00:05–23:55` по локальному времени чата.\n"
-        "• Техническое окно: `23:55–00:05` — сессия закрывается/открывается, кнопки могут быть недоступны.\n"
+        "• Отмечаться можно круглосуточно. Новый день начинается в 00:00 по времени чата.\n"
+        "• До рассылки открой сегодняшний опрос через /start или отметься в /app.\n"
         "• Автопост вопросов и автонапоминания работают в таймзоне чата.\n"
     )
 
@@ -112,13 +115,22 @@ async def start_cmd(message: Message) -> None:
         chat = upsert_chat(db, chat_id=chat_id)
 
         window = get_session_window(chat.timezone)
-        if window.is_blocked_window:
-            await message.answer("Новая сессия начнется в 00:05")
-            return
+        # An unavailable old message must not prevent today's /start.
+        try:
+            with db.begin_nested():
+                await asyncio.wait_for(close_past_sessions(message.bot, db, chat, window.session_date), timeout=2)
+        except (TelegramAPIError, TimeoutError):
+            logging.getLogger(__name__).warning("Deferring previous session closure to scheduler chat_id=%s", chat_id)
 
         upsert_user(db, user_id=user.id, username=user.username, first_name=user.first_name, last_name=user.last_name)
 
         sess = get_or_create_session(db, chat_id=chat_id, session_date=window.session_date)
+        # Release the new day's unique key before awaiting Telegram. The
+        # scheduler can now open this same session while the photo is uploading.
+        db.commit()
+        if not window.accepts(sess):
+            await message.answer("Эта сессия уже закрыта.")
+            return
         q1_msg_id = get_session_message_id(db, sess.session_id, "Q1")
 
         if q1_msg_id:

@@ -384,11 +384,7 @@ def mutate(db, q):
         )
     event = None
     event_day = sess.session_date
-    if op != "f" and not private_entry and (
-        sess.status != "active"
-        or window.is_blocked_window
-        or sess.session_date != window.session_date
-    ):
+    if op != "f" and not private_entry and not window.accepts(sess):
         return result("Сессия закрыта")
     if op == "f" and sess.status != "closed":
         return result("Сессия ещё не закрыта")

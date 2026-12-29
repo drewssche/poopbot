@@ -1,5 +1,6 @@
 (function () {
   "use strict";
+  if (window.PoopRecapActive) return;
   const live =
     document.documentElement.dataset.mode === "live"
       ? window.PoopLive || {

@@ -1,0 +1,727 @@
+#recap {
+  --paper: #fff;
+  --ink: #181d27;
+  --cocoa: #934c21;
+  --sub: #6b6059;
+  --cream: #f5f0eb;
+  --toast: #d7b293;
+  --milk: #ad612d;
+  --honey: #fff1c9;
+  --gold: #ffce28;
+  --sky: #3da5ff;
+  --ocean: #127cc8;
+  --button: #934c21;
+  --btnink: #fff;
+  --mark: url("/poopcheck-demo/assets/poop-day.svg");
+  --chip: 17px;
+  display: flex;
+  justify-content: center;
+  border-radius: 18px;
+  padding: 22px 10px;
+  font-family: Inter, system-ui, sans-serif;
+  font-optical-sizing: none;
+  line-height: 1.23;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+#recap * {
+  box-sizing: border-box;
+}
+#recap .pc-story {
+  width: 100%;
+  max-width: 442px;
+  container-type: inline-size;
+  border-radius: 24px;
+  background: var(--paper);
+  padding: 19px 22px 16px;
+  box-shadow:
+    0 4px 22px #36130012,
+    0 0 0 1px #88471e19;
+  --s: clamp(12px, 3.6cqi, 14px);
+  --m: clamp(14px, 4.3cqi, 17px);
+  --l: clamp(18px, 5.8cqi, 24px);
+}
+#recap .pc-heading,
+#recap .pc-line,
+#recap .pc-hero,
+#recap .pc-note,
+#recap .pc-record,
+#recap .pc-record-day,
+#recap .pc-panda,
+#recap .pc-nav,
+#recap .pc-eq {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#recap .pc-logo {
+  width: 37%;
+  max-width: 146px;
+}
+#recap .pc-logo img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+#recap .pc-edition {
+  padding: 6px 12px;
+  border-radius: 30px;
+  background: var(--cream);
+  color: var(--cocoa);
+  font-size: var(--s);
+  font-weight: 650;
+}
+#recap .pc-track {
+  display: flex;
+  gap: 5px;
+  margin: 4.1cqi 0 5.2cqi;
+}
+#recap .pc-track i {
+  height: 4px;
+  flex: 1;
+  background: var(--cream);
+  border-radius: 6px;
+}
+#recap .pc-track .past {
+  background: var(--cocoa);
+}
+#recap .pc-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  touch-action: pan-y pinch-zoom;
+}
+#recap .pc-slide {
+  grid-area: 1/1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: max(304px, 81cqi);
+  gap: 3cqi;
+  min-width: 0;
+}
+#recap .pc-slide[aria-hidden="true"] {
+  visibility: hidden;
+  pointer-events: none;
+}
+#recap h2,
+#recap h3,
+#recap p {
+  padding: 0;
+  margin: 0;
+  font-family: inherit;
+}
+#recap h2 {
+  color: var(--ink);
+  font-size: clamp(22px, 7.45cqi, 30px);
+  font-weight: 710;
+  letter-spacing: -0.028em;
+  line-height: 1.11;
+}
+#recap h3 {
+  font-size: var(--m);
+  color: var(--ink);
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.16;
+}
+#recap p {
+  font-size: var(--s);
+  margin-top: 1.45cqi;
+  color: var(--sub);
+  font-weight: 460;
+  letter-spacing: -0.012em;
+  line-height: 1.25;
+}
+#recap b {
+  font-weight: 620;
+}
+#recap strong {
+  display: block;
+  color: var(--cocoa);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.027em;
+}
+#recap .pc-hero {
+  position: relative;
+  flex: 1;
+  min-height: 37.5cqi;
+}
+#recap .pc-star {
+  position: absolute;
+  right: -1.8cqi;
+  height: 109%;
+  width: 52%;
+  overflow: visible;
+}
+#recap .pc-lead {
+  position: relative;
+  top: -1cqi;
+}
+#recap .pc-lead strong {
+  font-size: 24.6cqi;
+  letter-spacing: -0.035em;
+  line-height: 0.99;
+  margin-left: -1.3cqi;
+}
+#recap .pc-lead b {
+  display: block;
+  font-size: var(--l);
+  margin-top: 0.8cqi;
+  letter-spacing: -0.04em;
+}
+#recap .pc-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2.8cqi;
+}
+#recap .pc-stat,
+#recap .pc-note,
+#recap .pc-dates {
+  background: var(--cream);
+  border-radius: var(--chip);
+  padding: 3.85cqi 4cqi;
+}
+#recap .pc-stat strong {
+  font-size: 8.3cqi;
+  white-space: nowrap;
+  line-height: 1.04;
+}
+#recap .pc-stat small {
+  font-size: 4.7cqi;
+  letter-spacing: -0.025em;
+  font-weight: 600;
+}
+#recap .pc-stat span {
+  display: block;
+  font-size: var(--s);
+  margin-top: 1.75cqi;
+  font-weight: 510;
+  color: var(--ink);
+  letter-spacing: -0.022em;
+}
+#recap .pc-nav {
+  margin-top: 5.2cqi;
+  gap: 2cqi;
+}
+#recap .pc-nav button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2.4cqi;
+  background: var(--cream);
+  color: var(--cocoa);
+  border: 0;
+  border-radius: 16px;
+  font:
+    600 var(--m)/1.1 Inter,
+    system-ui,
+    sans-serif;
+  min-height: max(44px, 12cqi);
+  padding: 0 3.9cqi;
+  letter-spacing: -0.02em;
+  transition: filter 0.15s ease;
+}
+#recap .pc-nav button:hover {
+  filter: brightness(0.95);
+}
+#recap .pc-nav button:active {
+  filter: brightness(0.89);
+}
+#recap .pc-nav svg {
+  height: 20px;
+  width: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.05;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#recap .pc-nav .pc-next {
+  color: var(--btnink);
+  background: var(--button);
+  flex: 1;
+}
+#recap .pc-nav [hidden] {
+  display: none;
+}
+#recap .pc-index {
+  color: var(--sub);
+  min-width: 15cqi;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 530;
+  font-size: var(--s);
+}
+#recap .pc-chart {
+  display: grid;
+  align-items: end;
+  grid-template-columns: repeat(var(--months), minmax(0, 1fr));
+  height: max(125px, 36.4cqi);
+  gap: 1.15cqi;
+  margin-top: 2cqi;
+}
+#recap .pc-month {
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 1.25cqi;
+  font-size: clamp(11px, 3.13cqi, 12.5px);
+  font-weight: 540;
+  letter-spacing: -0.035em;
+  color: var(--sub);
+}
+#recap .pc-month b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+#recap .pc-month i {
+  width: min(83%, 10cqi);
+  height: calc((100% - 37px - 1.5cqi) * var(--val));
+  background: var(--toast);
+  border-radius: 1.45cqi 1.45cqi 0.6cqi 0.6cqi;
+}
+#recap .pc-month.best i {
+  background: var(--cocoa);
+}
+#recap .pc-month.best,
+#recap .pc-month.best b {
+  color: var(--cocoa);
+  font-weight: 780;
+}
+#recap .pc-note,
+#recap .pc-record {
+  justify-content: flex-start;
+  gap: 4cqi;
+}
+#recap .pc-note strong {
+  font-size: 10cqi;
+}
+#recap .pc-note b,
+#recap .pc-record b {
+  font-size: var(--m);
+}
+#recap .pc-note p,
+#recap .pc-record p {
+  margin-top: 0.65cqi;
+}
+#recap .pc-ranking,
+#recap .pc-lists {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  justify-content: space-evenly;
+}
+#recap .pc-ranking {
+  justify-content: space-between;
+  gap: 1.8cqi;
+}
+#recap .pc-runner {
+  display: grid;
+  grid-template-columns: 8.4cqi minmax(0, 1fr);
+  align-items: center;
+  gap: 3cqi;
+  flex: 1;
+}
+#recap .pc-place {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--cream);
+  color: var(--cocoa);
+  font-weight: 670;
+  font-size: var(--m);
+}
+#recap .pc-runner:first-child .pc-place {
+  background: var(--gold);
+  color: #68320f;
+}
+#recap .pc-line {
+  font-size: var(--m);
+  margin-bottom: 1.5cqi;
+}
+#recap .pc-line strong {
+  font-size: var(--l);
+  font-variant-numeric: tabular-nums;
+}
+#recap .pc-beam {
+  background: var(--cream);
+  height: max(6px, 1.85cqi);
+  border-radius: 12px;
+  overflow: hidden;
+}
+#recap .pc-beam i {
+  display: block;
+  height: 100%;
+  border-radius: 12px;
+  background: var(--cocoa);
+}
+#recap .pc-eq {
+  justify-content: start;
+  gap: 1.9cqi;
+  margin-top: 1.45cqi;
+  font-size: var(--s);
+  font-weight: 480;
+  color: var(--sub);
+}
+#recap .pc-eq img {
+  height: max(16px, 4.1cqi);
+  width: 6.6cqi;
+  object-fit: contain;
+}
+#recap .pc-series .pc-record strong {
+  font-size: 20cqi;
+  letter-spacing: -0.035em;
+}
+#recap .pc-series .pc-record b {
+  font-size: var(--l);
+}
+#recap .pc-stamps {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), 1fr);
+  gap: 1.18cqi;
+  padding: 4cqi 3.4cqi;
+  background: var(--cream);
+  border-radius: var(--chip);
+}
+#recap .pc-stamps i,
+#recap .pc-smallpoop {
+  display: block;
+  background: var(--cocoa);
+  aspect-ratio: 1;
+  -webkit-mask: var(--mark) center/contain no-repeat;
+  mask: var(--mark) center/contain no-repeat;
+}
+#recap .pc-stamps i:nth-last-child(-n + 7) {
+  background: var(--milk);
+}
+#recap .pc-stamps i:last-child {
+  background: #e5ab00;
+}
+#recap .pc-lists {
+  gap: 3cqi;
+}
+#recap .pc-response {
+  display: grid;
+  grid-template-columns: 31% 1fr auto;
+  gap: 2cqi;
+  align-items: center;
+  font-size: var(--s);
+  font-weight: 510;
+  margin-top: 1.83cqi;
+}
+#recap .pc-response b {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#recap .pc-response .pc-beam {
+  height: max(8px, 2.45cqi);
+}
+#recap .pc-response:not(.pc-top) .pc-beam i {
+  background: var(--toast);
+}
+#recap .pc-top {
+  font-weight: 650;
+  color: var(--cocoa);
+}
+#recap .pc-record-day {
+  justify-content: space-evenly;
+}
+#recap .pc-calendar {
+  text-align: center;
+  background: var(--cream);
+  border-radius: 3.4cqi;
+  width: 32cqi;
+  box-shadow: 0 1.4cqi 0 color-mix(in srgb, var(--toast) 60%, var(--cream));
+  transform: rotate(-7deg);
+  position: relative;
+}
+#recap .pc-calendar:before,
+#recap .pc-calendar:after {
+  position: absolute;
+  content: "";
+  width: 1.8cqi;
+  height: 4.7cqi;
+  border-radius: 3cqi;
+  background: var(--ink);
+  top: -1.7cqi;
+  left: 6.2cqi;
+}
+#recap .pc-calendar:after {
+  left: auto;
+  right: 6.2cqi;
+}
+#recap .pc-calendar b {
+  display: block;
+  background: var(--button);
+  color: var(--btnink);
+  border-radius: 3.4cqi 3.4cqi 0 0;
+  font-size: var(--s);
+  padding: 2.45cqi 0 1.4cqi;
+}
+#recap .pc-calendar strong {
+  font-size: 14cqi;
+  padding: 2.2cqi 0 2.7cqi;
+}
+#recap .pc-record-day > div + div strong {
+  font-size: 20cqi;
+  letter-spacing: -0.07em;
+}
+#recap .pc-record-day > div + div b {
+  display: block;
+  font-size: var(--m);
+  margin-top: 0.6cqi;
+}
+#recap .pc-dates {
+  padding: 3.4cqi 4cqi;
+}
+#recap .pc-dates div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  font-size: var(--m);
+  align-items: center;
+  row-gap: 0.8cqi;
+}
+#recap .pc-dates div + div {
+  margin-top: 3cqi;
+}
+#recap .pc-dates p {
+  grid-column: 1/-1;
+  margin: 0;
+}
+#recap .pc-dates strong {
+  letter-spacing: -0.02em;
+  font-weight: 640;
+}
+#recap .pc-panda {
+  justify-content: space-evenly;
+}
+#recap .pc-forest {
+  position: relative;
+  width: 47%;
+}
+#recap .pc-forest svg {
+  display: block;
+  width: 100%;
+}
+#recap .pc-forest img {
+  position: absolute;
+  bottom: 11%;
+  left: 13%;
+  width: 77%;
+  height: auto;
+}
+#recap .pc-panda strong {
+  font-size: 14cqi;
+  letter-spacing: -0.032em;
+}
+#recap .pc-panda b {
+  display: block;
+  font-size: var(--l);
+}
+#recap .pc-final .pc-stat {
+  padding: 3.6cqi 3cqi;
+}
+#recap .pc-final .pc-stat strong {
+  display: flex;
+  align-items: center;
+  gap: 1.45cqi;
+  font-size: 6.95cqi;
+}
+#recap .pc-smallpoop {
+  width: 6.35cqi;
+}
+#recap .pc-water svg {
+  width: 5.3cqi;
+  height: 6.6cqi;
+}
+#recap .pc-water strong {
+  color: var(--ocean);
+}
+#recap .pc-fine {
+  text-align: center;
+  font-size: max(11px, 3.15cqi);
+  margin-top: 2.7cqi;
+}
+@media (max-width: 400px) {
+  #recap {
+    padding: 12px 5px;
+  }
+  #recap .pc-story {
+    padding: 16px 15px 13px;
+  }
+  #recap .pc-stat span {
+    font-size: clamp(11px, 3.8cqi, 13px);
+  }
+  #recap .pc-edition {
+    padding: 5px 9px;
+  }
+}
+
+body.pc-page {
+  background: #faf7f4;
+  color: #181d27;
+}
+body.pc-page.dark {
+  background: #15171b;
+  color: #fff9f4;
+}
+.dark #recap {
+  --paper: #202329;
+  --ink: #fff9f4;
+  --cocoa: #f9b383;
+  --sub: #d1c6bc;
+  --cream: #35302e;
+  --toast: #987458;
+  --milk: #fdc999;
+  --honey: #edd8ae;
+  --ocean: #65baff;
+}
+.dark #recap .pc-eq img {
+  filter: brightness(1.75) saturate(0.88);
+}
+.dark #recap .pc-logo img {
+  filter: brightness(0) invert(1);
+}
+#recap {
+  min-height: 100vh;
+  min-height: 100dvh;
+  align-items: safe center;
+  padding-top: max(14px, var(--safe-top));
+  padding-bottom: max(14px, var(--safe-bottom));
+}
+#recap .pc-status {
+  text-align: center;
+  max-width: 350px;
+  padding: 32px 16px;
+}
+#recap .pc-status img {
+  width: 140px;
+  margin-bottom: 16px;
+}
+#recap .pc-status button {
+  margin: 14px auto 0;
+}
+#recap .pc-line b,
+#recap .pc-series p,
+#recap .pc-title {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#recap .pc-line {
+  gap: 3cqi;
+}
+#recap .pc-heading,
+.pc-track,
+.pc-nav,
+.pc-stack {
+  min-width: 0;
+}
+#recap .pc-note strong,
+#recap .pc-record strong {
+  white-space: nowrap;
+}
+#recap .pc-stamps i {
+  width: 100%;
+  max-width: 9cqi;
+}
+#recap .pc-forest img {
+  height: 83%;
+  object-fit: contain;
+  object-position: center bottom;
+}
+#recap .pc-panda > div:last-child {
+  width: 49%;
+  overflow-wrap: anywhere;
+}
+#recap .pc-panda b {
+  line-height: 1.08;
+}
+#recap .pc-final .pc-stat strong {
+  font-size: clamp(15px, 6.3cqi, 25px);
+}
+#recap .pc-nav button {
+  cursor: pointer;
+  min-width: 44px;
+}
+#recap .pc-nav button:focus-visible {
+  outline: 3px solid var(--ocean);
+}
+#recap .pc-track i {
+  border-radius: 4px;
+}
+#recap .pc-dates div {
+  column-gap: 1cqi;
+}
+#recap .pc-chart {
+  gap: 0.6cqi;
+}
+#recap .pc-chart .pc-month {
+  font-size: clamp(10px, 3.35cqi, 13px);
+}
+#recap .pc-beam i {
+  min-width: 2px;
+}
+#recap .pc-beam i.empty {
+  min-width: 0;
+}
+#recap .pc-lead strong {
+  font-size: min(24.6cqi, var(--size));
+}
+#recap .pc-stat {
+  min-width: 0;
+}
+#recap .pc-empty {
+  text-align: center;
+  display: grid;
+  gap: 5cqi;
+  justify-items: center;
+  padding: 10cqi 0 6cqi;
+}
+#recap .pc-empty img {
+  width: 32cqi;
+}
+#recap .pc-month i {
+  flex-shrink: 0;
+}
+#recap .pc-record-day > div + div strong {
+  font-size: min(20cqi, var(--size));
+}
+#recap .pc-stat strong.long {
+  font-size: 5.25cqi;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #recap .pc-slide[aria-hidden="false"] {
+    animation: pc-show 0.18s ease-out;
+  }
+  @keyframes pc-show {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+}
+#recap .pc-chart.compact {
+  height: max(148px, 41cqi);
+}
+#recap .pc-chart.compact .pc-month b {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: max(10px, 3.35cqi);
+}
+#recap .pc-chart.compact .pc-month i {
+  height: calc((100% - 65px) * var(--val));
+}
+#recap .pc-stamps {
+  justify-items: center;
+}
+#recap .pc-status .pc-logo {
+  width: 140px;
+  margin: 0 auto;
+}

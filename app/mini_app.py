@@ -13,7 +13,9 @@ from aiohttp import ClientSession, ClientTimeout, web
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.services.mini_app_links import scope_chat
+from app.services.mini_app_links import parse_recap_scope, scope_chat
+from app.services.recap_access import launch_matches
+from app.services.year_recap import read_recap
 from app.core.security_audit import denied
 from app.services.mini_app_service import MarkRejected, prepare_scope, read_view, record_mark, recover_request
 
@@ -53,7 +55,8 @@ def authenticate(raw: str, config: Config, *, now: float | None = None) -> dict:
         for key, limit in [('username', 64), ('first_name', 128), ('last_name', 128)]:
             if user.get(key) is not None and (not isinstance(user[key], str) or len(user[key]) > limit):
                 raise ValueError()
-        return {'user': user, 'start_param': fields.get('start_param'), 'chat_type': fields.get('chat_type')}
+        return {'user': user, 'start_param': fields.get('start_param'), 'chat_type': fields.get('chat_type'),
+                'chat_instance': fields.get('chat_instance'), 'auth_date': int(fields['auth_date'])}
     except (ValueError, KeyError, TypeError, UnicodeError):
         raise web.HTTPUnauthorized() from None
 
@@ -73,6 +76,10 @@ def resolve_chat(config, identity, supplied_scope=None):
     return identity['user']['id']
 
 
+class ParticipantUnknown(web.HTTPServiceUnavailable):
+    """A specific Telegram response for a participant the bot cannot query."""
+
+
 class TelegramGateway:
     def __init__(self, token):
         self.token = token
@@ -83,6 +90,9 @@ class TelegramGateway:
         async with self.http.post('https://api.telegram.org/bot' + self.token + '/' + method, json=payload) as response:
             data = await response.json()
             if not data.get('ok'):
+                if (method == 'getChatMember' and data.get('error_code') == 400
+                        and data.get('description') == 'Bad Request: PARTICIPANT_ID_INVALID'):
+                    raise ParticipantUnknown()
                 if method == 'editMessageText':
                     description = data.get('description', '').lower()
                     if 'message is not modified' in description:
@@ -105,6 +115,9 @@ class TelegramGateway:
             return True
         try:
             member = await self.call('getChatMember', {'chat_id': chat, 'user_id': user})
+        except ParticipantUnknown:
+            self.members.pop(key, None)
+            raise
         except Exception:
             self.members.pop(key, None)
             raise web.HTTPServiceUnavailable(reason='Не удалось проверить участие в группе. Попробуй позже.') from None
@@ -121,7 +134,7 @@ class TelegramGateway:
 
 
 def create_app(config: Config, reader, writer=None, authorize=None, notifier=None, recoverer=None,
-               *, workers=2, capacity=10, queue_timeout=6) -> web.Application:
+               *, recap_reader=None, recap_confirmation=None, workers=2, capacity=10, queue_timeout=6) -> web.Application:
     recent = {}
     slots = asyncio.Semaphore(workers)
     tasks = set()
@@ -138,7 +151,7 @@ def create_app(config: Config, reader, writer=None, authorize=None, notifier=Non
         if response.status >= 400:
             # Only fixed route/reason names and the VERIFIED Telegram identity.
             # Nginx replaces the request ID and records the peer IP separately.
-            action = request.path if request.path in {'/view', '/events', '/recover', '/health'} else 'unknown_route'
+            action = request.path if request.path in {'/view', '/events', '/recover', '/recap', '/health'} else 'unknown_route'
             denied('mini_app', action, request.get('audit_reason', 'request_rejected'),
                    actor_id=request.get('audit_actor'), status=response.status,
                    request_id=request.headers.get('X-PoopCheck-Request-ID'))
@@ -163,10 +176,11 @@ def create_app(config: Config, reader, writer=None, authorize=None, notifier=Non
             body = await request.json()
         except (ValueError, UnicodeError):
             raise web.HTTPBadRequest() from None
+        recap = request.path == '/recap'
         recovering = request.path.endswith('/recover')
         writing = request.path.endswith('/events')
         allowed = {'scope', 'requestId'} if recovering else {'scope', 'requestId', 'date', 'kind', 'feeling', 'action', 'eventId', 'version'} if writing else {'scope', 'month'}
-        if not isinstance(body, dict) or set(body) - allowed:
+        if not isinstance(body, dict) or set(body) - allowed or (recap and body):
             raise web.HTTPBadRequest()
         scope = body.pop('scope', None)
         if scope is not None and not isinstance(scope, str):
@@ -174,7 +188,14 @@ def create_app(config: Config, reader, writer=None, authorize=None, notifier=Non
         if not writing and not recovering and body.get('month') is not None and not isinstance(body['month'], str):
             raise web.HTTPBadRequest()
         request['audit_reason'] = 'scope_rejected'
-        chat = resolve_chat(config, identity, scope)
+        if recap:
+            try:
+                year, group, mine = parse_recap_scope(config.token, identity['start_param'])
+            except ValueError:
+                raise web.HTTPForbidden() from None
+            chat = group or identity['user']['id']
+        else:
+            chat = resolve_chat(config, identity, scope)
         request['audit_reason'] = 'request_rejected'
         user = identity['user']
         current = time.monotonic()
@@ -196,10 +217,24 @@ def create_app(config: Config, reader, writer=None, authorize=None, notifier=Non
                 request['audit_reason'] = 'capacity_limited'
                 raise web.HTTPTooManyRequests() from None
             try:
-                if chat < 0 and (authorize is None or not await authorize(chat, user['id'], writing=writing or recovering)):
-                    request['audit_reason'] = 'membership_required'
-                    raise web.HTTPForbidden()
-                if writing:
+                if chat < 0:
+                    try:
+                        member = authorize and await authorize(chat, user['id'], writing=writing or recovering or recap)
+                    except ParticipantUnknown:
+                        if not recap or recap_confirmation is None:
+                            raise
+                        member = await asyncio.to_thread(recap_confirmation, chat, identity)
+                        if not member:
+                            request['audit_reason'] = 'recap_confirmation_required'
+                            raise web.HTTPConflict(reason='Открой /stats в исходной группе, нажми «Рекап года» в ответе на свою команду и сразу выбери рекап.') from None
+                    if not member:
+                        request['audit_reason'] = 'membership_required'
+                        raise web.HTTPForbidden()
+                if recap:
+                    if recap_reader is None:
+                        raise web.HTTPServiceUnavailable()
+                    result = await asyncio.to_thread(recap_reader, chat, user['id'], year, mine)
+                elif writing:
                     if writer is None:
                         raise web.HTTPServiceUnavailable()
                     result = await asyncio.to_thread(writer, chat, user, body)
@@ -242,6 +277,7 @@ def create_app(config: Config, reader, writer=None, authorize=None, notifier=Non
 
     app = web.Application(middlewares=[responses], client_max_size=1024)
     app.router.add_post('/view', handle)
+    app.router.add_post('/recap', handle)
     app.router.add_post('/events', handle)
     app.router.add_post('/recover', handle)
     app.router.add_get('/health', health)
@@ -261,6 +297,16 @@ def main():
     config = Config(os.environ['BOT_TOKEN'], os.environ['MINI_APP_ORIGIN'])
     engine = make_engine(os.environ['DATABASE_URL'])
     gateway = TelegramGateway(config.token)
+    owner = os.getenv('BOT_OWNER_ID', '').strip()
+
+    def recap_confirmation(chat, identity):
+        with Session(engine) as db:
+            return launch_matches(db, chat, identity)
+
+    def recap_reader(chat, user_id, year, mine):
+        with Session(engine) as db:
+            db.connection(execution_options={'isolation_level': 'REPEATABLE READ', 'postgresql_readonly': True})
+            return read_recap(db, chat, user_id, year, mine, owner_id=int(owner) if owner.isdigit() else None)
 
     def reader(chat, user, month):
         with Session(engine) as db:
@@ -305,7 +351,8 @@ def main():
 
     from app.services.mini_app_notifications import NotificationWorker
     notifications = NotificationWorker(engine, notifier)
-    app = create_app(config, reader, writer, gateway.authorize, notifications.kick, recoverer)
+    app = create_app(config, reader, writer, gateway.authorize, notifications.kick, recoverer,
+                     recap_reader=recap_reader, recap_confirmation=recap_confirmation)
 
     async def startup(_app):
         gateway.http = ClientSession(timeout=ClientTimeout(total=5))

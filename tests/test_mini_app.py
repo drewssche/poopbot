@@ -621,3 +621,70 @@ def test_shared_question_renderers_use_origin_events_not_stale_counts(db):
     assert '#1 😇' in q3 and '#2 ❔' in q3
     assert '#3' not in q2 and '#3' not in q3
     assert db.get(SessionUserState,(sess.session_id,10)).poops_n == 9  # No old-data repairs.
+
+
+@pytest.mark.asyncio
+async def test_signed_recap_selector_is_read_only_and_membership_checked_each_time():
+    from app.services.mini_app_links import recap_scope, group_scope
+    calls = []
+
+    async def authorize(chat, user, *, writing):
+        assert writing  # bypass the short read cache
+        return chat == -100 and user == 10
+
+    def read(chat, uid, year, mine):
+        calls.append((chat, uid, year, mine))
+        return {'total': 4}
+
+    app = create_app(CONFIG, None, authorize=authorize, recap_reader=read)
+    group = recap_scope(CONFIG.token, 2026, -100)
+    mine = recap_scope(CONFIG.token, 2026, -100, mine=True)
+    private = recap_scope(CONFIG.token, 2026)
+    async with TestClient(TestServer(app)) as client:
+        for raw, path, body, status in [
+            (signed(), '/recap', {}, 403),
+            (signed(start_param=group_scope(CONFIG.token,-100)), '/recap', {}, 403),
+            (signed(start_param=group.replace('g100','g200')), '/recap', {}, 403),
+            (signed(start_param=group.replace('2026','2027')), '/recap', {}, 403),
+            (signed(start_param=group.replace('g100','m100')), '/recap', {}, 403),
+            (signed(user=20,start_param=group), '/recap', {}, 403),
+            (signed(start_param=group), '/events', {}, 403),
+            (signed(start_param=group), '/view', {}, 403),
+            (signed(start_param=group), '/recap', {'scope':mine}, 400),
+            (signed(start_param=group), '/recap', {}, 200),
+            (signed(start_param=mine), '/recap', {}, 200),
+            (signed(user=20,start_param=private), '/recap', {}, 200),
+        ]:
+            resp = await client.post(path,headers={'Origin':CONFIG.origin,'Authorization':'tma '+raw},json=body)
+            assert resp.status == status
+            assert resp.headers['Cache-Control'] == 'no-store'
+    assert calls == [(-100,10,2026,False),(-100,10,2026,True),(20,20,2026,False)]
+
+
+@pytest.mark.asyncio
+async def test_recap_confirmation_never_overrides_a_denial_or_applies_to_calendar():
+    from app.mini_app import ParticipantUnknown
+    from app.services.mini_app_links import recap_scope, group_scope
+    confirmation = []
+    async def authorize(chat, user, *, writing):
+        if chat == -200:
+            return False
+        if chat == -300:
+            raise web.HTTPServiceUnavailable()
+        raise ParticipantUnknown()
+
+    def confirm(chat, identity):
+        confirmation.append(chat)
+        return identity['chat_instance'] == 'original'
+
+    app = create_app(CONFIG, None, authorize=authorize, recap_reader=lambda *_: {'total':1}, recap_confirmation=confirm)
+    async with TestClient(TestServer(app)) as client:
+        for chat, instance, path, status in [
+            (-100,'original','/recap',200),(-100,'forward','/recap',409),
+            (-200,'original','/recap',403),(-300,'original','/recap',503),(-100,'original','/view',503),
+        ]:
+            start = recap_scope(CONFIG.token,2026,chat) if path == '/recap' else group_scope(CONFIG.token,chat)
+            raw = signed(start_param=start, chat_instance=instance, chat_type='supergroup')
+            resp = await client.post(path,headers={'Origin':CONFIG.origin,'Authorization':'tma '+raw},json={})
+            assert resp.status == status
+    assert confirmation == [-100,-100]

@@ -2,14 +2,16 @@ from __future__ import annotations
 
 from html import escape
 
+import asyncio
 from datetime import date, datetime
 
 from aiogram import F, Router
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
 from app.bot.handlers.debug_content import action_label, explain_text, holiday_text
-from app.bot.keyboards.debug import debug_explain_kb, debug_kb, debug_recap_nav_kb
+from app.bot.keyboards.debug import debug_explain_kb, debug_kb
+from app.bot.keyboards.recap import recap_links
 from app.db.runtime import get_session_factory
 from app.db.session import db_session
 from app.services.reminder_service import build_late_reminder_text
@@ -18,13 +20,9 @@ from app.services.stats_service import build_stats_raw_debug_text
 from app.services.time_service import get_session_window, now_in_tz
 from app.services.q1_service import render_q1
 from app.services.q2_q3_service import render_q2_text, render_q3_text
-from app.services.recap_service import (
-    build_chat_year_recap_cards,
-    build_my_year_recap_cards,
-    build_my_year_recap_cards_all_chats,
-    list_user_member_chat_ids,
-    recap_target_year,
-)
+from app.services.recap_common import list_user_member_chat_ids, recap_target_year
+from app.services.recap_cover import render_cover
+from app.services.year_recap import project_recap
 
 router = Router()
 
@@ -93,40 +91,6 @@ def _resolve_source_chat_id(current_chat_id: int, member_chat_ids: list[int]) ->
     return member_chat_ids[0] if member_chat_ids else None
 
 
-async def _send_recap_cards(cb: CallbackQuery, mode: str, cards: list[str], explain_action: str) -> None:
-    if cb.message is None:
-        return
-    if not cards:
-        await _send_output(cb, mode, "Карточки рекапа пустые.")
-        return
-    await _send_output(
-        cb,
-        mode,
-        f"Карточка 1/{len(cards)}\n\n{cards[0]}",
-        explain_action=explain_action,
-    )
-
-
-def _format_debug_card(mode: str, idx: int, total: int, card: str) -> str:
-    body = f"Карточка {idx}/{total}\n\n{card}"
-    if mode == "preview":
-        return f"🔎 Превью\n\n{body}"
-    return body
-
-
-def _nav_or_none(mode: str, kind: str, source_chat_id: int, year: int, current_index: int, total_cards: int):
-    if total_cards <= 1:
-        return None
-    return debug_recap_nav_kb(
-        mode=mode,
-        kind=kind,
-        source_chat_id=source_chat_id,
-        year=year,
-        current_index=current_index,
-        total_cards=total_cards,
-    )
-
-
 async def _send_debug_action(cb: CallbackQuery, action: str, mode: str) -> bool:
     from app.core.config import load_settings
 
@@ -176,48 +140,26 @@ async def _send_debug_action(cb: CallbackQuery, action: str, mode: str) -> bool:
             await _send_output(cb, mode, text, explain_action=action)
             return True
 
-        if action == "recap_announce":
-            recap_text = (
-                "🎉 Доступен рекап года.\nЗапустить можно этой кнопкой или через `/stats`."
-                if chat_id > 0
-                else "🎉 Доступен рекап года. Забирай итоги!"
-            )
-            await _send_output(cb, mode, recap_text, explain_action=action)
-            return True
-
-        if action == "recap_chat":
-            source_chat_id = _resolve_source_chat_id(chat_id, member_chat_ids)
-            if source_chat_id is None:
-                await _send_output(cb, mode, "Нет доступного группового чата для чат-рекапа.")
+        if action in {"recap_announce", "recap_chat", "recap_my_chat", "recap_my_all"}:
+            source = chat_id
+            if action in {"recap_chat", "recap_my_chat"}:
+                source = _resolve_source_chat_id(chat_id, member_chat_ids)
+                if not source:
+                    await _send_output(cb, mode, "Нет доступной группы.")
+                    return True
+            if action == "recap_my_all":
+                source = cb.from_user.id
+            mine = action == "recap_my_chat"
+            kb = recap_links(cb.bot, (await cb.bot.me()).username, year, source, mine=mine)
+            # Never preview a personal or another group's statistics in this chat.
+            if source != chat_id or mine:
+                await cb.message.answer("🎉 " + action_label(action), reply_markup=kb)
                 return True
-            cards = build_chat_year_recap_cards(db, chat_id=source_chat_id, year=year)
-            text = _format_debug_card(mode, 1, len(cards), cards[0]) if cards else "Карточки рекапа пустые."
-            kb = _nav_or_none(mode, "chat", source_chat_id, year, current_index=0, total_cards=len(cards))
-            await cb.message.answer(text, reply_markup=kb)
-            if cards:
-                await cb.message.answer("ℹ️ Нажми кнопку ниже, чтобы узнать условия показа.", reply_markup=debug_explain_kb(action))
-            return True
-
-        if action == "recap_my_chat":
-            source_chat_id = _resolve_source_chat_id(chat_id, member_chat_ids)
-            if source_chat_id is None:
-                await _send_output(cb, mode, "Нет доступного группового чата для личного рекапа.")
-                return True
-            cards = build_my_year_recap_cards(db, chat_id=source_chat_id, user_id=cb.from_user.id, year=year)
-            text = _format_debug_card(mode, 1, len(cards), cards[0]) if cards else "Карточки рекапа пустые."
-            kb = _nav_or_none(mode, "mychat", source_chat_id, year, current_index=0, total_cards=len(cards))
-            await cb.message.answer(text, reply_markup=kb)
-            if cards:
-                await cb.message.answer("ℹ️ Нажми кнопку ниже, чтобы узнать условия показа.", reply_markup=debug_explain_kb(action))
-            return True
-
-        if action == "recap_my_all":
-            cards = build_my_year_recap_cards_all_chats(db, user_id=cb.from_user.id, year=year)
-            text = _format_debug_card(mode, 1, len(cards), cards[0]) if cards else "Карточки рекапа пустые."
-            kb = _nav_or_none(mode, "myall", 0, year, current_index=0, total_cards=len(cards))
-            await cb.message.answer(text, reply_markup=kb)
-            if cards:
-                await cb.message.answer("ℹ️ Нажми кнопку ниже, чтобы узнать условия показа.", reply_markup=debug_explain_kb(action))
+            data = project_recap(db, source, year, window.session_date,
+                                 user_id=source if source > 0 else None)
+            photo = await asyncio.to_thread(render_cover, data, cb.message.chat.title or "")
+            await cb.message.answer_photo(BufferedInputFile(photo, filename="recap.png"),
+                                          caption="Превью" if mode == "preview" else None, reply_markup=kb)
             return True
 
         if action.startswith("holiday:"):
@@ -344,41 +286,8 @@ async def debug_callbacks(cb: CallbackQuery) -> None:
             await cb.answer()
         return
 
-    if parts[1] == "card" and len(parts) == 7:
-        mode = parts[2]
-        kind = parts[3]
-        try:
-            source_chat_id = int(parts[4])
-            year = int(parts[5])
-            idx = int(parts[6])
-        except ValueError:
-            return
-        if mode not in {"preview", "send"}:
-            return
-        if cb.message is None or cb.from_user is None:
-            return
-
-        with db_session(_session_factory) as db:
-            if kind == "chat":
-                cards = build_chat_year_recap_cards(db, chat_id=source_chat_id, year=year)
-            elif kind == "mychat":
-                cards = build_my_year_recap_cards(db, chat_id=source_chat_id, user_id=cb.from_user.id, year=year)
-            elif kind == "myall":
-                cards = build_my_year_recap_cards_all_chats(db, user_id=cb.from_user.id, year=year)
-            else:
-                return
-
-        if not cards:
-            await cb.answer()
-            return
-        if idx < 0 or idx >= len(cards):
-            await cb.answer()
-            return
-
-        text = _format_debug_card(mode, idx + 1, len(cards), cards[idx])
-        kb = _nav_or_none(mode, kind, source_chat_id, year, current_index=idx, total_cards=len(cards))
-        await cb.message.edit_text(text, reply_markup=kb)
-        await cb.answer()
+    if parts[1] == "card":
+        await cb.answer("Открой обновлённый рекап через /stats")
         return
 
     if parts[1] == "explain" and len(parts) >= 3:

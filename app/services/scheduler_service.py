@@ -42,7 +42,7 @@ from app.services.scheduler_telegram import safe_edit_message_text, safe_send_me
 from app.services.q1_card_service import edit_question, send_question
 from app.services.scheduler_scan import load_scheduler_snapshot
 from app.bot.keyboards.q1 import q1_keyboard, closed_q1_keyboard
-from app.bot.keyboards.recap import recap_announce_kb
+from app.services.recap_cover import announce_recap
 
 logger = logging.getLogger(__name__)
 _streak_recalc_date: dict[int, date] = {}
@@ -313,22 +313,7 @@ async def _post_q1(
     session_date,
     q2_q3_enabled: bool,
 ) -> None:
-    if session_date.month == 12 and session_date.day == 30:
-        sent_recap_mid = get_command_message_id(db, chat_id, 0, "recap_announce", session_date)
-        if sent_recap_mid is None:
-            recap_text = (
-                "🎉 Доступен рекап года.\nЗапустить можно этой кнопкой или через `/stats`."
-                if chat_id > 0
-                else "🎉 Доступен рекап года. Забирай итоги!"
-            )
-            recap_sent = await safe_send_message(
-                bot,
-                chat_id=chat_id,
-                text=recap_text,
-                reply_markup=recap_announce_kb(),
-            )
-            # System marker: sent once per chat/day
-            set_command_message_id(db, chat_id, 0, "recap_announce", session_date, recap_sent.message_id)
+    await announce_recap(bot, db, chat_id, session_date)
 
     has_any_members = bool(
         db.scalar(

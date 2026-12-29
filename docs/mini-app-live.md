@@ -182,3 +182,38 @@ Checks: `.venv/bin/python -m pytest -q`; `node --test tests/demo_model.test.cjs 
 The optional `tests/test_mini_app_postgres.py` tests concurrent retries, recovery/write races and bot/app
 writes in a uniquely named disposable schema of `MINI_APP_TEST_DATABASE_URL`.
 It removes only that schema afterward. No GitHub CI is configured.
+
+## Annual recap
+
+The December 30 announcement is a single dated photo. Enabled chats with
+notifications receive it with the daily question. The same feature is available
+via /stats through January 3. Each launch recalculates up to the current local
+date or December 31, whichever comes first. An open recap stays on one snapshot
+for all swipes. A new launch sees later marks. The last slide opens a Telegram
+share chooser with a short aggregate summary and the public bot link.
+
+POST /poopcheck-api/recap accepts only an empty JSON object. The Telegram-signed
+start parameter must include a separate signed year and scope. The journal and
+recap routes reject each other's selectors. Group aggregates include the top
+three display names and the longest streak. The personal-in-group scope only
+shows the authenticated viewer's own marks. In DMs, the year combines that
+person's private and group marks, without disclosing group names or other
+participants. No raw events, IDs or per-person answers are sent in group mode.
+
+Every group launch checks live membership. For the specific Bot API response
+PARTICIPANT_ID_INVALID in a private group, a user may invoke /stats and press
+the recap button on their own response. The bot records a 90-second timestamp
+in rate_limits keyed by chat, actor and a digest of Telegram's chat_instance.
+The signed launch must match the same group instance, user and freshness window.
+Explicit denials, forwarded buttons, general Telegram errors and journal routes
+cannot use this confirmation. It never authorizes mutations.
+
+The command_messages key recap_cover on December 30 is reserved atomically
+before upload. A zero ID indicates uncertain delivery and requires checking
+Telegram before any retry. The scheduler and /start do not replay the post.
+A successful upload also updates recap_announce before sending the daily
+question. Earlier tracked announcements can be upgraded in place on December 30
+using python -m scripts.upgrade_recap --year YYYY inside the bot container.
+Inspect the dry run first, then add --apply. An explicit --fresh-group ID can
+request one new post for a specific group. The command never deletes messages
+or contacts untracked chats. Legacy callbacks open launch buttons in place.

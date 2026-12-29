@@ -82,6 +82,7 @@ window.PoopLive = (() => {
     } finally { clearTimeout(timeout); }
   }
   return {
+    recap(signal) { return request('recap', {}, signal); },
     async read(month, signal) {
       const data = await request('view', month ? {month} : {}, signal);
       const day = value => typeof value === 'string' && /^20\d{2}-\d{2}-\d{2}$/.test(value);

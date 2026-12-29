@@ -11,7 +11,7 @@ from aiogram.types import Message
 
 from app.bot.keyboards.help import help_root_kb
 from app.bot.keyboards.q1 import q1_keyboard
-from app.bot.keyboards.recap import recap_announce_kb
+from app.services.recap_cover import announce_recap
 from app.bot.keyboards.streak_admin import streak_admin_kb
 from app.bot.keyboards.stats import stats_root_kb
 from app.bot.handlers.streak_admin_content import streak_admin_text
@@ -191,17 +191,7 @@ async def start_cmd(message: Message) -> None:
         )
         has_any_members = True if is_private_chat else ("Участники:" in text)
 
-        if window.session_date.month == 12 and window.session_date.day == 30:
-            sent_recap_mid = get_command_message_id(db, chat_id, 0, "recap_announce", window.session_date)
-            if sent_recap_mid is None:
-                recap_text = (
-                    "🎉 Доступен рекап года.\n"
-                    "Запустить можно этой кнопкой или через `/stats`."
-                    if chat_id > 0
-                    else "🎉 Доступен рекап года. Забирай итоги!"
-                )
-                recap_sent = await message.answer(recap_text, reply_markup=recap_announce_kb())
-                set_command_message_id(db, chat_id, 0, "recap_announce", window.session_date, recap_sent.message_id)
+        await announce_recap(message.bot, db, chat_id, window.session_date)
 
         sent = await send_question(
             message.bot, db, chat_id=chat_id, session_id=sess.session_id, text=text,
@@ -308,10 +298,8 @@ async def stats_cmd(message: Message) -> None:
         command = "stats_widget" if widget else "stats"
         existing_mid = get_command_message_id(db, chat_id, user.id, command, today)
         is_private_chat = message.chat.type == "private"
-        show_recap = is_recap_available(today, user.id, settings.bot_owner_id)
+        show_recap = is_recap_available(today, user.id, settings.bot_owner_id if is_private_chat else None)
         is_owner_private = settings.bot_owner_id is not None and user.id == settings.bot_owner_id and is_private_chat
-        if settings.bot_owner_id is not None and user.id == settings.bot_owner_id:
-            show_recap = False
 
     text = _stats_root_text(
         show_recap=show_recap,

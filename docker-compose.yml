@@ -106,7 +106,16 @@ services:
         max-size: "5m"
         max-file: "2"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3).close()"]
+      test:
+        - CMD
+        - bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/8080
+          printf 'GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n' >&3
+          # Read through EOF so the server can finish writing, but reject a timeout.
+          IFS= read -rt 3 -d '' response <&3 || [[ $$? == 1 ]]
+          [[ $$response == HTTP/1.[01]" 200 "*$$'\r\n\r\n'* ]]
       interval: 120s
       timeout: 5s
       retries: 3
